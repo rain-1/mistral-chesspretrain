@@ -40,9 +40,22 @@ def model_info(model):
             "parameters_flops": model.num_parameters()}
 
 
+def result_name(checkpoint):
+    """
+    The directory of the results of a checkpoint: its path without the
+    extension, relative to checkpoints/ (for example checkpoints/base/step-4096.pt
+    -> base/step-4096), so that two runs do not collide on the same step name.
+    """
+    path = Path(checkpoint)
+    try:
+        return str(path.with_suffix("").relative_to("checkpoints"))
+    except ValueError:
+        return path.stem
+
+
 def run(model, checkpoint, args):
     """All the requested evaluations of one checkpoint, each skipped when its file already exists."""
-    name = Path(checkpoint).stem
+    name = result_name(checkpoint)
     out = Path(args.out) / name
     results = {}
 
@@ -157,7 +170,7 @@ def main():
               f"{model_info(model)['parameters']:,} parameters")
         torch.manual_seed(args.seed)
         results = run(model, checkpoint, args)
-        name = Path(checkpoint).stem
+        name = result_name(checkpoint)
         save_result(Path(args.out) / name / "summary.json",
                     {"checkpoint": str(checkpoint), "model": model_info(model), "device": DEVICE_NAME,
                      "evals": results})
