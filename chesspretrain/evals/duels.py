@@ -25,6 +25,7 @@ draw.
 import random
 
 import chess
+import chess.engine
 import torch
 
 from ..data import MAX_PLIES

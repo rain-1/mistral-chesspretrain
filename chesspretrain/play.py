@@ -16,7 +16,9 @@ full strength as the judge of games that reach the limit of length.
 """
 
 
+import os
 import shutil
+from pathlib import Path
 
 import chess
 import torch
@@ -124,8 +126,22 @@ def greedy_mover(board, rng):
 
 
 def stockfish_path():
-    """The command that starts Stockfish, or None if it is not installed."""
-    return shutil.which("stockfish")
+    """
+    The command that starts Stockfish, or None if it is not installed. The
+    environment variable CHESSPRETRAIN_STOCKFISH overrides the search, then the
+    PATH is searched, then the usual home locations (~/.local/bin, ~/bin).
+    """
+    override = os.environ.get("CHESSPRETRAIN_STOCKFISH")
+    if override and Path(override).exists():
+        return override
+    found = shutil.which("stockfish")
+    if found:
+        return found
+    for location in ("~/.local/bin/stockfish", "~/bin/stockfish"):
+        path = Path(location).expanduser()
+        if path.exists():
+            return str(path)
+    return None
 
 
 def game_over(board, max_plies=MAX_PLIES):
