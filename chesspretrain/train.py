@@ -34,9 +34,23 @@ from .play import DEVICE, DEVICE_NAME
 
 LEARNING_RATE = 0.0064
 BATCH_SIZE = 64
+BASE_WIDTH = 128
 WEIGHT_DECAY = 0.1
 BETA1, BETA2 = 0.9, 0.95
 EPSILON = 1e-8
+
+
+def mup_optimizer(model):
+    """Keeps the best learning rate the same when the width of the model changes. (Yang et al. 2022)"""
+    m = model.embedding.embedding_dim / BASE_WIDTH
+    hidden_and_output = [p for p in model.layers.parameters() if p.dim() == 2] + [model.unembedding.weight]
+    gains = [p for p in model.parameters() if p.dim() == 1]
+    optimizer = torch.optim.AdamW([
+        {"params": hidden_and_output, "lr_factor": 1 / m, "weight_decay": WEIGHT_DECAY * m},
+        {"params": [model.embedding.weight], "lr_factor": 1.0, "weight_decay": WEIGHT_DECAY},
+        {"params": gains, "lr_factor": 1.0, "weight_decay": 0.0}],
+        betas=(BETA1, BETA2), eps=EPSILON)
+    return optimizer
 
 
 def schedule_factor(step, num_steps, shape="cosine", warmup_steps=100):
@@ -60,7 +74,7 @@ def schedule_factor(step, num_steps, shape="cosine", warmup_steps=100):
 
 
 def train(model, games, learning_rate=LEARNING_RATE, schedule_shape="cosine", batch_size=BATCH_SIZE,
-          max_grad_norm=1.0, warmup_steps=100, checkpoints={}, resume_from=None, compile=True):
+          max_grad_norm=1.0, warmup_steps=100, mup=False, checkpoints={}, resume_from=None, compile=True):
     """
     The training run: one step per batch of games. Checkpoints is a mapping
     {number of games seen: path}: {"model", "optimizer", "step"} is saved there
@@ -74,6 +88,8 @@ def train(model, games, learning_rate=LEARNING_RATE, schedule_shape="cosine", ba
         {"params": matrices, "lr_factor": 1.0, "weight_decay": WEIGHT_DECAY},
         {"params": gains, "lr_factor": 1.0, "weight_decay": 0.0}],
         betas=(BETA1, BETA2), eps=EPSILON)
+    if mup:
+        optimizer = mup_optimizer(model)  # μP: the same optimizer, with modified learning rates and weight decays
 
     start_step = 0
     if resume_from:
@@ -161,6 +177,8 @@ def main():
     parser.add_argument("--save-every-power", type=int, default=4,
                         help="save every 2^k steps, from 2^--save-every-power to the end (0: only the final step)")
     parser.add_argument("--no-compile", action="store_true")
+    parser.add_argument("--mup", action="store_true",
+                        help="μP: keep the base learning rate when the width changes (Yang et al. 2022)")
     parser.add_argument("--validate", type=int, default=50_000, help="validation games of the final loss (0 to skip)")
     args = parser.parse_args()
 
@@ -181,6 +199,7 @@ def main():
 
     curves = train(model, load_games("train", num_games=args.games), learning_rate=args.lr,
                    schedule_shape=args.schedule, batch_size=args.batch_size, warmup_steps=args.warmup,
+                   mup=args.mup,
                    checkpoints=checkpoint_steps, compile=not args.no_compile)
 
     validation = validation_loss(model, load_games("validation")[:args.validate]) if args.validate else None
@@ -189,7 +208,7 @@ def main():
     Path(directory, "training.json").write_text(json.dumps({
         "name": name, "width": args.width, "layers": args.layers, "games": args.games,
         "batch_size": args.batch_size, "learning_rate": args.lr, "schedule": args.schedule,
-        "warmup": args.warmup, "seed": args.seed, "device": DEVICE_NAME, "validation_loss": validation,
+        "warmup": args.warmup, "seed": args.seed, "mup": args.mup, "device": DEVICE_NAME, "validation_loss": validation,
         "curves": curves}, indent=1) + "\n")
 
 
