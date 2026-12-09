@@ -40,22 +40,25 @@ def model_info(model):
             "parameters_flops": model.num_parameters()}
 
 
-def result_name(checkpoint):
+def result_name(checkpoint, tag=None):
     """
     The directory of the results of a checkpoint: its path without the
     extension, relative to checkpoints/ (for example checkpoints/base/step-4096.pt
     -> base/step-4096), so that two runs do not collide on the same step name.
+    A tag is appended (base/step-4096-t0.5), to keep apart the runs of one
+    checkpoint with different settings, such as the duel temperature.
     """
     path = Path(checkpoint)
     try:
-        return str(path.with_suffix("").relative_to("checkpoints"))
+        name = str(path.with_suffix("").relative_to("checkpoints"))
     except ValueError:
-        return path.stem
+        name = path.stem
+    return f"{name}-{tag}" if tag else name
 
 
 def run(model, checkpoint, args):
     """All the requested evaluations of one checkpoint, each skipped when its file already exists."""
-    name = result_name(checkpoint)
+    name = result_name(checkpoint, args.tag)
     out = Path(args.out) / name
     results = {}
 
@@ -87,7 +90,9 @@ def run(model, checkpoint, args):
             result = EVALS[eval_name].evaluate(model, validation[:args.probe_games],
                                                num_free_games=args.free_games, seed=args.seed)
         elif eval_name == "duels":
-            result = EVALS[eval_name].evaluate(model, num_games=args.play_games, seed=args.seed)
+            levels = tuple(int(level) for level in args.stockfish_levels.split(","))
+            result = EVALS[eval_name].evaluate(model, num_games=args.play_games, seed=args.seed,
+                                               temperature=args.duel_temperature, stockfish_levels=levels)
         elif eval_name == "compression":
             result = EVALS[eval_name].evaluate(model, validation, num_games=args.compression_games)
         elif eval_name == "calibration":
@@ -158,6 +163,12 @@ def main():
                         help="validation games of the legality, valid-UCI and calibration evals")
     parser.add_argument("--free-games", type=int, default=100, help="games of free play in the valid-UCI eval")
     parser.add_argument("--play-games", type=int, default=100, help="games per opponent in the duels")
+    parser.add_argument("--stockfish-levels", default="0,1,2",
+                        help="the Stockfish skill levels of the duel ladder (it is skipped when not installed)")
+    parser.add_argument("--duel-temperature", type=float, default=0.0,
+                        help="0: the model plays its most likely legal move; positive: it samples")
+    parser.add_argument("--tag", default=None,
+                        help="a suffix of the results directory, to keep the runs of one checkpoint apart")
     parser.add_argument("--compression-games", type=int, default=1_000, help="games of the compression eval")
     parser.add_argument("--openings-games", type=int, default=50_000, help="validation games of the openings eval")
     args = parser.parse_args()
@@ -170,7 +181,7 @@ def main():
               f"{model_info(model)['parameters']:,} parameters")
         torch.manual_seed(args.seed)
         results = run(model, checkpoint, args)
-        name = result_name(checkpoint)
+        name = result_name(checkpoint, args.tag)
         save_result(Path(args.out) / name / "summary.json",
                     {"checkpoint": str(checkpoint), "model": model_info(model), "device": DEVICE_NAME,
                      "evals": results})

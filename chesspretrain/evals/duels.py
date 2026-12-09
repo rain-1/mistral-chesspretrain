@@ -9,7 +9,7 @@ even games, black in the odd ones. The opponents form a ladder:
 - "greedy": a one-move lookahead — checkmate if there is one, else the capture
   of the most valuable piece, else a random move. It hangs pieces and misses
   threats, but it is not random;
-- "stockfish": Stockfish at its lowest level (Skill Level 0), when it is
+- "stockfish": Stockfish at a given skill level (Skill Level 0 by default), when it is
   installed. Its rare non-queen promotions are kept, although the model takes
   every promotion for a queen.
 
@@ -43,17 +43,22 @@ def _opponent_move(opponent, board, engine, rng, game):
 
 
 @torch.no_grad()
-def duel(model, opponent, num_games=100, seed=0):
+def duel(model, opponent, num_games=100, seed=0, temperature=0.0, stockfish_level=0):
     """
-    The games of the model against an opponent: "random", "greedy" or "stockfish".
+    The games of the model against an opponent: "random", "greedy" or "stockfish"
+    (at the given skill level, 0 by default).
+
+    At temperature 0 the model plays its most likely legal move; at a positive
+    temperature, its moves are drawn from its distribution over the legal moves
+    (see play.legal_move), with the randomness of the rng.
 
     The randomness of the random and greedy opponents is drawn from the seed, so
     their games can be replayed exactly; Stockfish draws the randomness of its
     low levels from the clock, so its games cannot.
 
     Returns {"score", "wins", "draws", "losses", "raw_legal": the fraction of
-    the model's moves that would have been legal without the restriction to
-    legal moves, "distinct_games", "endings", "games": one record per game}.
+    the model's greedy moves that would have been legal without the restriction
+    to legal moves, "distinct_games", "endings", "games": one record per game}.
     """
     if opponent == "stockfish" and stockfish_path() is None:
         raise RuntimeError("Stockfish is not installed: the duel needs the stockfish command")
@@ -64,7 +69,7 @@ def duel(model, opponent, num_games=100, seed=0):
         judge = chess.engine.SimpleEngine.popen_uci(stockfish_path())  # at full strength
         if opponent == "stockfish":
             engine = chess.engine.SimpleEngine.popen_uci(stockfish_path())
-            engine.configure({"Skill Level": 0})
+            engine.configure({"Skill Level": stockfish_level})
 
     games = []
     try:
@@ -77,7 +82,7 @@ def duel(model, opponent, num_games=100, seed=0):
                 if over:
                     break
                 if board.turn == model_color:
-                    move, legal = legal_move(model, board)
+                    move, legal = legal_move(model, board, temperature, rng)
                     raw_legal.append(legal)
                     board.push(move)
                 else:
@@ -119,6 +124,8 @@ def duel(model, opponent, num_games=100, seed=0):
     model_moves = sum(game["model_moves"] for game in games)
     return {
         "opponent": opponent,
+        "stockfish_level": stockfish_level if opponent == "stockfish" else None,
+        "temperature": temperature,
         "num_games": num_games,
         "score": sum(scores),
         "wins": scores.count(1.0),
@@ -133,16 +140,21 @@ def duel(model, opponent, num_games=100, seed=0):
     }
 
 
-def evaluate(model, opponents=("random", "greedy"), num_games=100, seed=0, **config):
+def evaluate(model, opponents=("random", "greedy"), num_games=100, seed=0, temperature=0.0,
+             stockfish_levels=(0, 1, 2), **config):
     """
-    The eval entry point: one duel per opponent. "stockfish" is included when it
-    is installed. Returns {opponent: duel summary without the full games}.
+    The eval entry point: one duel per opponent — the ladder — plus one duel per
+    Stockfish skill level when it is installed. Returns
+    {opponent: duel summary without the full games}, with the Stockfish levels
+    under "stockfish-l<level>".
     """
     opponents = list(opponents)
-    if "stockfish" not in opponents and stockfish_path() is not None:
-        opponents.append("stockfish")
     results = {}
     for opponent in opponents:
-        summary = duel(model, opponent, num_games, seed)
+        summary = duel(model, opponent, num_games, seed, temperature)
         results[opponent] = {key: value for key, value in summary.items() if key != "games"}
+    if stockfish_path() is not None:
+        for level in stockfish_levels:
+            summary = duel(model, "stockfish", num_games, seed, temperature, stockfish_level=level)
+            results[f"stockfish-l{level}"] = {key: value for key, value in summary.items() if key != "games"}
     return results

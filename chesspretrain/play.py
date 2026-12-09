@@ -16,6 +16,7 @@ full strength as the judge of games that reach the limit of length.
 """
 
 
+import math
 import os
 import shutil
 from pathlib import Path
@@ -71,25 +72,48 @@ def raw_move(model, tokens):
 
 
 @torch.no_grad()
-def legal_move(model, board):
+def legal_move(model, board, temperature=0.0, rng=None):
     """
-    The move of the model in a position: its most likely legal move, as model_move of the smolchess blog.
-    Also returns whether the move the model would play without this restriction is legal: whether its most likely
-    token was already that origin, and then that destination.
+    The move of the model in a position: its most likely legal move at
+    temperature 0, as model_move of the smolchess blog: the origin is the most
+    likely square among those that have a legal move, then the destination is
+    the most likely square among the legal destinations of that origin.
+
+    At a positive temperature, with a rng, the origin is drawn from the model's
+    distribution over the legal origins (softmax at that temperature), then the
+    destination likewise; a temperature of 1.0 samples as the model plays, a
+    lower one comes closer to the greedy move.
+
+    Also returns whether the move the model would have played without this
+    restriction is legal: whether its most likely token was already that
+    origin, and then that destination. At a positive temperature the sampled
+    move may differ, and the raw legality is that of the greedy move.
     """
     tokens = game_tokens(board)
     legal_moves = list(board.legal_moves)
 
     logits = compute_logits(model, torch.tensor([tokens], device=DEVICE))[0, -1].tolist()
-    origin = max({move.from_square for move in legal_moves}, key=lambda square: logits[square])
-    raw_legal = logits.index(max(logits)) == origin
+    greedy_origin = logits.index(max(logits))
+    origins = {move.from_square for move in legal_moves}
+    origin = _pick(logits, origins, temperature, rng)
 
     logits = compute_logits(model, torch.tensor([tokens + [origin]], device=DEVICE))[0, -1].tolist()
+    greedy_destination = logits.index(max(logits))
     destinations = {move.to_square for move in legal_moves if move.from_square == origin}
-    destination = max(destinations, key=lambda square: logits[square])
-    raw_legal = raw_legal and logits.index(max(logits)) == destination
+    destination = _pick(logits, destinations, temperature, rng)
 
+    raw_legal = greedy_origin in origins
+    if raw_legal and greedy_origin == origin:  # only then is the greedy move the one that was examined
+        raw_legal = greedy_destination in destinations
     return to_move(board, origin, destination), raw_legal
+
+
+def _pick(logits, squares, temperature, rng):
+    """The most likely square at temperature 0, else a draw at the given temperature."""
+    if temperature <= 0 or rng is None:
+        return max(squares, key=lambda square: logits[square])
+    weights = [math.exp(logits[square] / temperature) for square in squares]
+    return rng.choices(sorted(squares), weights)[0]
 
 
 def random_mover(board, rng):
