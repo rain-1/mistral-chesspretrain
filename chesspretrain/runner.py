@@ -93,6 +93,11 @@ def run(model, checkpoint, args):
             levels = tuple(int(level) for level in args.stockfish_levels.split(","))
             result = EVALS[eval_name].evaluate(model, num_games=args.play_games, seed=args.seed,
                                                temperature=args.duel_temperature, stockfish_levels=levels)
+        elif eval_name == "search":
+            levels = tuple(int(level) for level in args.stockfish_levels.split(","))
+            result = EVALS[eval_name].evaluate(model, num_games=args.search_games, seed=args.seed,
+                                               depth=args.search_depth, top_k=args.search_top_k,
+                                               stockfish_levels=levels)
         elif eval_name == "compression":
             result = EVALS[eval_name].evaluate(model, validation, num_games=args.compression_games)
         elif eval_name == "calibration":
@@ -127,6 +132,10 @@ def print_summary(results):
     if "duels" in results:
         for opponent, duel in results["duels"].items():
             lines.append(f"vs {opponent:<11} score {duel['score']:.1f}/{duel['num_games']}  "
+                         f"({duel['wins']}W {duel['draws']}D {duel['losses']}L)  raw legal {duel['raw_legal']:.3f}")
+    if "search" in results:
+        for opponent, duel in results["search"].items():
+            lines.append(f"search vs {opponent:<8} score {duel['score']:.1f}/{duel['num_games']}  "
                          f"({duel['wins']}W {duel['draws']}D {duel['losses']}L)  raw legal {duel['raw_legal']:.3f}")
     if "compression" in results:
         model, baseline = results["compression"]["model"], results["compression"]["gzip_uci_text"]
@@ -169,6 +178,11 @@ def main():
                         help="0: the model plays its most likely legal move; positive: it samples")
     parser.add_argument("--tag", default=None,
                         help="a suffix of the results directory, to keep the runs of one checkpoint apart")
+    parser.add_argument("--search-depth", type=int, default=2,
+                        help="plies of the alpha-beta search of the search eval (the model prunes and orders)")
+    parser.add_argument("--search-top-k", type=int, default=8,
+                        help="moves searched per node of the search eval, the most likely ones")
+    parser.add_argument("--search-games", type=int, default=100, help="games per opponent in the search eval")
     parser.add_argument("--compression-games", type=int, default=1_000, help="games of the compression eval")
     parser.add_argument("--openings-games", type=int, default=50_000, help="validation games of the openings eval")
     args = parser.parse_args()

@@ -31,6 +31,7 @@ import torch
 from ..data import MAX_PLIES
 from ..play import (JUDGE_MARGIN, JUDGE_TIME, MOVE_TIME, game_over, greedy_mover, legal_move,
                     random_mover, stockfish_path)
+from ..search import sample_legal_move
 
 
 def _opponent_move(opponent, board, engine, rng, game):
@@ -43,14 +44,16 @@ def _opponent_move(opponent, board, engine, rng, game):
 
 
 @torch.no_grad()
-def duel(model, opponent, num_games=100, seed=0, temperature=0.0, stockfish_level=0):
+def duel(model, opponent, num_games=100, seed=0, temperature=0.0, stockfish_level=0, chooser=None):
     """
     The games of the model against an opponent: "random", "greedy" or "stockfish"
     (at the given skill level, 0 by default).
 
     At temperature 0 the model plays its most likely legal move; at a positive
     temperature, its moves are drawn from its distribution over the legal moves
-    (see play.legal_move), with the randomness of the rng.
+    (see search.sample_legal_move), with the randomness of the rng. A chooser
+    overrides the model's move entirely: chooser(model, board, rng) -> (move,
+    raw_legal), as the search plays.
 
     The randomness of the random and greedy opponents is drawn from the seed, so
     their games can be replayed exactly; Stockfish draws the randomness of its
@@ -82,7 +85,12 @@ def duel(model, opponent, num_games=100, seed=0, temperature=0.0, stockfish_leve
                 if over:
                     break
                 if board.turn == model_color:
-                    move, legal = legal_move(model, board, temperature, rng)
+                    if chooser is not None:
+                        move, legal = chooser(model, board, rng)
+                    elif temperature > 0:
+                        move, legal = sample_legal_move(model, board, temperature, rng)
+                    else:
+                        move, legal = legal_move(model, board)
                     raw_legal.append(legal)
                     board.push(move)
                 else:

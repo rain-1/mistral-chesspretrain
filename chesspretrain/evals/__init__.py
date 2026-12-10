@@ -6,6 +6,7 @@ load_games; the runner passes each eval its own slice and settings.
 """
 
 from . import calibration, compression, duels, heldout_loss, legality, openings, validity
+from .. import search
 
 EVALS = {
     "loss": heldout_loss,
@@ -15,6 +16,7 @@ EVALS = {
     "compression": compression,
     "calibration": calibration,
     "openings": openings,
+    "search": search,
 }
 
 __all__ = ["EVALS"]
