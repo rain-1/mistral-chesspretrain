@@ -281,28 +281,44 @@ legality/agreement/compression curves above are continuous across it.)
 
 ## 4. Greedy play vs sampling: the mode is stronger than the mean
 
-The duel eval plays the model's most likely legal move. Sampling instead from
-the model's distribution over legal moves at temperature 1.0 (same 100-game
-protocol, results tagged `-t1.0`) gives the opposite picture for the big model:
+The duel eval plays the model's most likely legal move. A temperature sweep
+(T = 0.3, 0.5, 0.7, 1.0 — the model's moves drawn from its distribution over
+the legal moves at that temperature; results tagged `t<temperature>`) shows
+there is no useful middle ground:
 
-| Opponent | Greedy | Sampled at T = 1.0 |
-|---|---|---|
-| Random | 74.5 (49W 51D 0L) | **88.0 (86W 4D 10L)** |
-| Greedy | 76.0 (58W 36D 6L) | 2.5 (0W 5D 95L) |
-| Stockfish level 0 | 13.5 | 0.0 |
-| Stockfish level 1 | 9.0 | 0.0 |
-| Stockfish level 2 | 6.0 | 0.0 |
-| Mean game length | 71–83 plies | 57–120 plies |
+Score per 100 games, big (38M) — w768l14 (99M) behaves identically:
 
-Sampling resolves the anomaly of §2.4 — against the random mover it converts
-the greedy repetitions into wins (86 wins against 49; no repetitions at all,
-against 46 for greedy play: the sampled games run on to the length limit and
-are adjudicated won) — and reveals the shape of the learned policy: **the mode
-of the policy is far stronger than its average sample**. Drawing at
-temperature 1.0 means playing a 5% move one move in twenty, and against
-opposition that punishes blunders (the greedy mover, Stockfish) that is enough
-to lose nearly every game. The model knows one good move per position; it does
-not know a distribution of good moves.
+| Opponent | Greedy | T=0.3 | T=0.5 | T=0.7 | T=1.0 |
+|---|---|---|---|---|---|
+| Random | 74.5 (49W 51D 0L) | **90.5** (87W) | 88.5 (84W) | 88.5 (85W) | 88.0 (86W) |
+| Greedy mover | **76.0** | 6.5 | 2.5 | 3.0 | 2.5 |
+| Stockfish level 0 | **13.5** | 0 | 0 | 0.5 | 0 |
+| Stockfish level 1 | **9.0** | 0 | 0 | 0 | 0 |
+| Stockfish level 2 | **6.0** | 0 | 0 | 0 | 0 |
+
+(w768l14: greedy 77.5 / 75.5 / 12 / 9 / 5, at T=0.3–0.7: 90.5–91 against
+random, 3.0–3.5 against the greedy mover, 0 at every Stockfish level.)
+
+Three conclusions:
+
+- **The transition is razor-sharp.** The gentlest sampling (T=0.3, where a move
+  needs only ~30% of the top move's logit to be drawn) already destroys play
+  against real opposition: 76 → 6.5 against the greedy mover, 13.5 → 0 against
+  Stockfish level 0. Strength does not degrade with temperature; it vanishes
+  between T=0 and the first sampling at all. One sub-modal move every few
+  dozen is enough for a one-move-lookahead materialist to win.
+- **Sampling converts where the opposition cannot punish it.** Against the
+  random mover every sampled policy scores ~88–91 (85+ wins) against greedy
+  play's 74.5: sampling breaks the repetition loops that greedy play steers
+  into (46 repetition draws for greedy; none for sampled — the games run to
+  the length limit and are adjudicated won). The greedy-vs-random "dip" of
+  §2.4 is an artifact of mode selection, not of strength.
+- **The policy is a spike, not a distribution.** At every temperature the
+  model is either at full strength (the mode) or near-zero strength
+  (everything else), on both models alike — the alternatives to the top move
+  are not "other good moves", they are bad moves. For strength, the right
+  recipe is argmax — or search over argmax-like moves, as in the
+  model-plus-search chess literature — never sampling.
 
 This has a practical consequence for strength evaluation: greedy play
 understates the model's style (it never gambles, so it never converts), while
@@ -337,9 +353,12 @@ with a `summary.json` per checkpoint.
   next run retrains the 38M–99M models on 10M+ games (more parquet files) to
   see where the ceiling actually is. At 66M games available, this is hours,
   not days, on the 4080.
-- **Move selection is greedy or uniform-temperature.** §4 shows both extremes;
-  a temperature sweep (T = 0.3–1.0), or a shallow search over the model's
-  distribution, would find where the strength really is.
+- **Move selection: argmax or search, not sampling.** The temperature sweep of
+  §4 (T = 0.3–1.0) found no useful middle ground — strength vanishes at the
+  first sampling step. The natural follow-ups are a shallow search over the
+  model's top-k moves (minimax on the model's distribution, as in the
+  model-plus-search chess literature), and an Elo estimate from a longer
+  Stockfish level curve.
 - **Opponents are weak.** The ladder tops out at Stockfish level 2; a levels
   0–10 curve (and Elo estimation from the scores) would place the models on
   a human scale.
