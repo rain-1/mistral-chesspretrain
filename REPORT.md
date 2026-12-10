@@ -2,23 +2,31 @@
 
 **Repository:** `mistral-chesspretrain` · **Compute:** goblin (NVIDIA RTX 4080, 16 GB) · **Data:** [dlouapre/smolchess](https://huggingface.co/datasets/dlouapre/smolchess)
 
-Three transformer language models — 0.2M, 0.8M and 37.8M parameters — were
-pretrained on Lichess games in UCI notation and evaluated with a held-out suite
-of seven evaluations. This report describes the setup, the runs, and what the
-evaluations show. All numbers come from the JSON results under
-`results/<run>/<step>/`, produced by `chesspretrain.runner` on goblin.
+Five transformer language models — from 0.2M to 99M parameters — were pretrained
+on Lichess games in UCI notation and evaluated with a held-out suite of seven
+evaluations, including a Stockfish skill-level ladder and temperature sampling.
+This report describes the setup, the runs, and what the evaluations show. All
+numbers come from the JSON results under `results/<run>/<step>/`, produced by
+`chesspretrain.runner` on goblin.
 
 **Headline results**
 
-| | small | base | big |
-|---|---|---|---|
-| Parameters | 205,248 | 804,224 | 37,824,000 |
-| Training games | 262,144 | 262,144 | 1,000,000 |
-| Held-out loss | 1.736 | 1.461 | **0.936** |
-| Legal moves (greedy) | 75.1% | 83.8% | **98.4%** |
-| Score vs Stockfish level 0 | 0/100 | 1.5/100 | **20.5/100** |
-| Compressed size of a held-out game | 351 bits | 296 bits | **191 bits** |
-| Predicts the move in forced positions | 27% | 37% | **81%** |
+| | small | base | w256l8 | big | w768l14 |
+|---|---|---|---|---|---|
+| Parameters | 205,248 | 804,224 | 6,326,016 | 37,824,000 | 99,215,616 |
+| Training games | 262,144 | 262,144 | 1,000,000 | 1,000,000 | 1,000,000 |
+| Held-out loss | 1.736 | 1.461 | 1.034 | 0.936 | **0.927** |
+| Legal moves (greedy) | 75.1% | 83.8% | 96.6% | 98.4% | **98.5%** |
+| Score vs Stockfish level 0 / 1 / 2 | 0 / 0 / 0 | 0.5 / 1 / 0 | 4.5 / 3.5 / 3 | **13.5 / 9 / 6** | 12 / 9 / 5 |
+| Compressed size of a held-out game | 351 bits | 296 bits | 210 bits | 191 bits | **189 bits** |
+| Predicts the move in forced positions | 27% | 37% | 73% | 81% | **82%** |
+
+Two findings stand out. First, **legality saturates early and strength grows
+with scale**: every model produces well-formed UCI and (by 6M parameters)
+96%+ legal moves, but only the models above ~6M parameters win games against a
+Stockfish at its lowest levels. Second, **at 1M training games the width sweep
+hits the data ceiling**: going from 37.8M to 99.2M parameters improves the
+held-out loss by only 0.009 — the next lever is data, not parameters.
 
 ---
 
@@ -45,7 +53,8 @@ exact architecture of the smolchess blog series, so checkpoints are compatible
 in both directions. All runs use the blog's base recipe: batch of 64 games,
 learning rate 0.0064 with 100 warmup steps then a cosine to zero, AdamW
 (β₁ 0.9, β₂ 0.95, weight decay 0.1 on the matrices only), gradient clipping at
-1.0, bf16 autocast, `torch.compile`, seed 0.
+1.0, bf16 autocast, `torch.compile`, seed 0. The width sweep runs use the μP
+optimizer (`--mup`).
 
 ### 1.3 Runs
 
@@ -53,7 +62,9 @@ learning rate 0.0064 with 100 warmup steps then a cosine to zero, AdamW
 |---|---|---|---|---|---|
 | small | 64 × 4 | 205,248 | 262,144 | 18 s | 1.7359 |
 | base | 128 × 4 | 804,224 | 262,144 | 28 s | 1.4612 |
-| big | 512 × 12 | 37,824,000 | 1,000,000 | 21 min | **0.9361** |
+| w256l8 | 256 × 8 | 6,326,016 | 1,000,000 | 6 min | 1.0339 |
+| big | 512 × 12 | 37,824,000 | 1,000,000 | 21 min | 0.9361 |
+| w768l14 | 768 × 14 | 99,215,616 | 1,000,000 | 49 min | 0.9273 |
 | big-nomup | 512 × 12 | 37,824,000 | 1,000,000 | 24 min | 2.1489 (failed) |
 
 **The μP lesson.** The first attempt at the big model — width 512 at the base
@@ -62,8 +73,8 @@ model*: the learning rate that is optimal at width 128 is too large at width
 512 under standard parametrization. Retrained with the blog's μP optimizer
 (`--mup`, which scales the hidden and output learning rates by 128/width), the
 same model reached 0.936: at the same step of the run the training loss was 1.30
-with μP against 2.83 without. All width sweeps from now on should use `--mup`.
-The failed run is kept at `checkpoints/big-nomup` for reference.
+with μP against 2.83 without. All width sweeps since then use `--mup`. The
+failed run is kept at `checkpoints/big-nomup` for reference.
 
 ---
 
@@ -72,31 +83,33 @@ The failed run is kept at `checkpoints/big-nomup` for reference.
 Seven evaluations, run by `python -m chesspretrain.runner <checkpoint>`, each
 saved as JSON and summarized below. Teacher-forced evals use 5,000 held-out
 games (loss: all 50,000), duels play 100 games per opponent, compression codes
-1,000 games.
+1,000 games. In the duels the model plays its most likely legal move (greedy),
+unless stated otherwise; the Stockfish ladder of §2.4 explores both.
 
 ### 2.1 Pretraining loss (and the strong split)
 
-| | small | base | big |
-|---|---|---|---|
-| Loss, validation | 1.736 (ppl 5.67) | 1.461 (ppl 4.31) | 0.936 (ppl 2.55) |
-| Loss, strong (both ≥2200) | 1.802 (ppl 6.06) | 1.516 (ppl 4.56) | 0.956 (ppl 2.60) |
+| | small | base | w256l8 | big | w768l14 |
+|---|---|---|---|---|---|
+| Loss, validation | 1.736 (ppl 5.67) | 1.461 (ppl 4.31) | 1.034 (ppl 2.81) | 0.936 (ppl 2.55) | 0.927 (ppl 2.53) |
+| Loss, strong (both ≥2200) | 1.802 (ppl 6.06) | 1.516 (ppl 4.56) | 1.061 (ppl 2.89) | 0.956 (ppl 2.60) | 0.946 (ppl 2.58) |
 
 Every model finds **strong players' games harder to predict** than the games of
-all ratings (+0.04–0.07 loss). Stronger players presumably play more diverse,
-less "textbook-dataset-typical" moves.
+all ratings (+0.02–0.07 loss). Stronger players presumably play more diverse,
+less "dataset-typical" moves.
 
 ### 2.2 Legal-move rate and move agreement (teacher-forced)
 
 Before every move of the held-out games, the model predicts greedily: most
 likely origin square, then most likely destination given that origin.
 
-| | small | base | big |
-|---|---|---|---|
-| Predicted move is legal | 75.1% | 83.8% | **98.4%** |
-| Predicted move = move played | 20.9% | 25.8% | 42.2% |
+| | small | base | w256l8 | big | w768l14 |
+|---|---|---|---|---|---|
+| Predicted move is legal | 75.1% | 83.8% | 96.6% | 98.4% | **98.5%** |
+| Predicted move = move played | 20.9% | 25.8% | 38.0% | 42.2% | **42.5%** |
 
-Legality is nearly saturated by the big model; agreement (a proxy for move
-quality) keeps growing with scale.
+Legality is nearly saturated from 6M parameters on; agreement (a proxy for move
+quality) keeps growing, slowly — and is the metric that still separates the top
+two models.
 
 ### 2.3 Valid UCI notation (free play)
 
@@ -105,39 +118,54 @@ greedy output — **every model produces 100% well-formed UCI moves** (a move is
 two square tokens; emitting an end or padding token would break the notation,
 and essentially never happens). The question then becomes legality:
 
-| | small | base | big |
-|---|---|---|---|
-| Free moves that are legal | 92.3% | 93.6% | **99.2%** |
-| How the 100 games ended | illegal move: 100 | illegal: 97, checkmate: 2, repetition: 1 | illegal: 24, checkmate: 38, repetition: 28, stalemate: 3, length limit: 7 |
+| | small | base | w256l8 | big | w768l14 |
+|---|---|---|---|---|---|
+| Free moves that are legal | 92.3% | 93.6% | 98.2% | **99.2%** | 98.7% |
+| Games ended by an illegal move | 100/100 | 97/100 | 49/100 | 24/100 | 35/100 |
+| Games ended by the rules of chess | 0 | 3 | 48 | 76 | 65 |
 
-The big model finishes games by the rules of chess in ~76% of free-play games
-(38 checkmates, 28 repetitions, 3 stalemates, 7 length limits against 24 illegal
-moves); the small model always ends on an illegal move, on average after ~58 of
-its own moves (its games run 115 plies, against 71 for the big model's).
+From 6M parameters on, the model finishes about half to three quarters of its
+free-play games by the rules of chess — checkmates, stalemates, repetitions —
+instead of stumbling into an illegal move. One curiosity: w256l8 "resigned"
+three games by emitting the end token mid-game (big and w768l14 never do).
 
-### 2.4 Duels: can the model beat a low-skill bot?
+### 2.4 Duels: the opponent ladder and the Stockfish levels
 
 100 games per opponent, alternating colors; the model plays its most likely
 *legal* move (raw greedy legality tracked separately; a Stockfish judge
-adjudicates games that reach the 127-ply limit). The opponent ladder: a random
-mover, a greedy mover (one-move lookahead: mate if available, else take the
-most valuable piece), Stockfish at Skill Level 0.
+adjudicates games that reach the 127-ply limit). The ladder: a random mover, a
+greedy mover (one-move lookahead: mate if available, else take the most
+valuable piece), then Stockfish at skill levels 0, 1 and 2.
 
-| Opponent | small | base | big |
-|---|---|---|---|
-| Random | 74.0 (64W 20D 16L) | 82.0 (71W 22D 7L) | 74.5 (49W 51D **0L**) |
-| Greedy | 0.5 (0W 1D 99L) | 15.5 (5W 21D 74L) | **76.0 (58W 36D 6L)** |
-| Stockfish lvl 0 | 0 (0W 0D 100L) | 1.5 (1W 1D 98L) | **20.5 (13W 15D 72L)** |
-| Raw legality in play | 72–74% | 80–82% | 96–98% |
+Score per 100 games, greedy play:
 
-Playing strength is bimodal across scale: the small and base models can beat
-random play but are crushed by anything with a one-move lookahead (they lose
-pieces to the greedy mover); the big model flips that to 76/100 and takes 13
-wins off Stockfish at its lowest level — with a raw-legal rate of 96%+, its
-losses to Stockfish are chess losses, not syntax failures. Note the base model
-scores *higher* than the big one against the random mover (82 vs 74.5) with
-more wins but also 7 losses: the big model never loses (51 draws) but converts
-less, a known pattern of greedy move selection without search.
+| Opponent | small | base | w256l8 | big | w768l14 |
+|---|---|---|---|---|---|
+| Random | 74.0 | 82.0 | 67.0 | 74.5 | 77.5 |
+| Greedy | 0.5 | 15.5 | 60.5 | **76.0** | 75.5 |
+| Stockfish level 0 | 0 | 0.5 | 4.5 | **13.5** | 12.0 |
+| Stockfish level 1 | 0 | 1.0 | 3.5 | **9.0** | 9.0 |
+| Stockfish level 2 | 0 | 0 | 3.0 | 6.0 | 5.0 |
+| Raw legality in play | 72–75% | 80–83% | 93–97% | 96–99% | 96–99% |
+
+Reading the ladder:
+
+- **Strength is bimodal across scale.** Below ~1M parameters, models beat
+  random play but are crushed by a one-move lookahead. At 6M parameters the
+  model flips the greedy mover (60.5) and wins its first games against
+  Stockfish (4.5 / 3.5 / 3); at 38M it takes 13.5 / 9 / 6 — with raw-legal
+  rates above 96%, its losses to Stockfish are chess losses, not syntax
+  failures.
+- **The sweep models plateau against Stockfish** (w768l14 ≈ big at every
+  level), consistent with the data ceiling of §2.1: more parameters without
+  more games stop buying strength.
+- The score **against the random mover dips for the stronger models** (82 at
+  0.8M vs 67–77 for the 6M–99M models): greedy play repeats itself, and the
+  stronger models steer into drawish repetitions (66 draws for w256l8) rather
+  than converting their advantage — see the temperature experiment below.
+- Stockfish at its low levels draws its randomness from the clock, so its
+  scores vary between runs (big scored 20.5 against level 0 in an earlier run,
+  13.5 in the reported one); the ladder shape is stable.
 
 ### 2.5 Compressive power
 
@@ -148,15 +176,17 @@ probabilities; one coded stream per game, round-trip verified):
 |---|---|---|
 | Model, small | 351 | ideal 347 |
 | Model, base | 296 | ideal 292 |
-| **Model, big** | **191** | ideal 187; coder overhead ~2% |
+| Model, w256l8 | 210 | ideal 206 |
+| Model, big | 191 | ideal 187 |
+| **Model, w768l14** | **189** | ideal 185; coder overhead ~2% |
 | gzip of the token bytes | 736 | |
 | Order-0 code (token frequencies) | 820 | |
 | Uniform (log₂ 67 per token) | 839 | |
 | gzip of the UCI text | 931 | |
 
-The big model compresses held-out chess games **4.9× better than gzip on the
-same text**, and 2.3× better than the 0.8M model — compression is currently the
-cleanest single-number summary of "how much chess the model knows".
+The sweep compresses held-out chess games up to **4.9× better than gzip on the
+same text** — and the compression curve has the same shape as the loss: it
+drops steeply to 6M parameters (210 bits), then barely moves (191 → 189).
 
 ### 2.6 Certainty where forced, uncertainty where open
 
@@ -177,36 +207,40 @@ Branching buckets (big model):
 | 30–39 | 135,456 | 1.96 | 0.526 | 0.987 |
 | 40+ | 63,075 | 2.01 | 0.515 | 0.989 |
 
-| | small | base | big |
-|---|---|---|---|
-| Spearman ρ (entropy ↔ branching) | 0.135 | 0.221 | **0.309** |
-| Forced positions: entropy | 2.70 bits | 2.16 bits | **0.95 bits** |
-| Forced positions: predicts the only legal move | 26.6% | 36.7% | **81.2%** |
+Across the sweep:
+
+| | small | base | w256l8 | big | w768l14 |
+|---|---|---|---|---|---|
+| Spearman ρ (entropy ↔ branching) | 0.135 | 0.221 | 0.302 | 0.309 | 0.307 |
+| Forced positions: entropy | 2.70 bits | 2.16 bits | 1.23 bits | 0.95 bits | **0.92 bits** |
+| Forced positions: predicts the only legal move | 26.6% | 36.7% | 72.8% | 81.2% | **82.5%** |
 
 The certainty–uncertainty structure exists already at 0.2M parameters but is
-weak; it sharpens steadily with scale. By 37.8M parameters the model is right
-on four forced moves out of five, with under one bit of entropy — and its
-probability mass sits on the legal origins 99% of the time in open positions.
+weak; it sharpens with scale and saturates around 38M–99M, like the loss. By
+then the model is right on four forced moves out of five, with under one bit
+of entropy, and its probability mass sits on the legal origins 99% of the time
+in open positions.
 
 ### 2.7 Openings vs other sequences
 
 Perplexity by phase of the held-out games (first 10 plies vs plies 20–40 vs the
 last 10 plies before the end token):
 
-| | small | base | big |
-|---|---|---|---|
-| Openings (first 10 plies) | 2.44 | 2.32 | 2.18 |
-| Middlegame (plies 20–40) | 5.68 | 4.22 | 2.57 |
-| Last 10 plies | 8.13 | 5.69 | 2.68 |
-| Whole games | 5.60 | 4.27 | 2.53 |
+| | small | base | w256l8 | big | w768l14 |
+|---|---|---|---|---|---|
+| Openings (first 10 plies) | 2.44 | 2.32 | 2.20 | 2.18 | 2.18 |
+| Middlegame (plies 20–40) | 5.68 | 4.22 | 2.81 | 2.57 | 2.54 |
+| Last 10 plies | 8.13 | 5.69 | 3.11 | 2.68 | 2.65 |
+| Whole games | 5.60 | 4.27 | 2.79 | 2.53 | 2.51 |
 
 The hypothesis holds, and scaling tells the sharper story: **opening
-perplexity barely moves with scale (2.44 → 2.18) while middlegame perplexity
-collapses (5.68 → 2.57)**. Openings are a small set of standard sequences that
-even a tiny model memorizes; the hard, open-ended part of chess is the
-middlegame, and that is where parameters and data pay. Per-opening numbers
-agree (big model: Philidor 2.03, Caro-Kann 2.01, Modern 2.37 on the first 10
-plies) and are tabulated in `results/*/openings.json`.
+perplexity is frozen across two orders of magnitude of model size (2.44 →
+2.18) while middlegame perplexity collapses (5.68 → 2.54)**. Openings are a
+small set of standard sequences that even a tiny model memorizes; the hard,
+open-ended part of chess is the middlegame and the end, and that is where
+parameters and data pay. Per-opening numbers agree (w768l14: Philidor 2.03,
+Caro-Kann 2.01, Modern 2.37 on the first 10 plies) and are tabulated in
+`results/*/openings.json`.
 
 ### 2.8 What the model learns first
 
@@ -225,39 +259,95 @@ separate "learned the rules" from "learned to play".
 
 ---
 
-## 3. Reproducing
+## 3. Scaling: the width sweep and the data ceiling
+
+The five runs trace the loss against size (small and base see 262k games; the
+three sweep models see 1M):
+
+| Params (approx.) | 0.2M | 0.8M | 6.3M | 38M | 99M |
+|---|---|---|---|---|---|
+| Held-out loss | 1.736 | 1.461 | 1.034 | 0.936 | 0.927 |
+| Δ from previous | — | −0.275 | −0.43 | −0.10 | −0.009 |
+
+The first two decades of parameters pay handsomely; the last one barely does.
+At 1M training games (1.5% of the dataset), a 99M-parameter model and a 38M one
+are within 0.01 nats of each other — on validation loss, on compression (189
+vs 191 bits), on the Stockfish ladder (12/9/5 vs 13.5/9/6), on calibration
+(82.5% vs 81.2% on forced positions). **The models are data-limited, not
+parameter-limited**: the next experiment is more games for the big
+architectures, not more width. (The small/base pair, trained on 262k games,
+cannot be compared to the sweep numerically — 4× less data — but the
+legality/agreement/compression curves above are continuous across it.)
+
+## 4. Greedy play vs sampling: the mode is stronger than the mean
+
+The duel eval plays the model's most likely legal move. Sampling instead from
+the model's distribution over legal moves at temperature 1.0 (same 100-game
+protocol, results tagged `-t1.0`) gives the opposite picture for the big model:
+
+| Opponent | Greedy | Sampled at T = 1.0 |
+|---|---|---|
+| Random | 74.5 (49W 51D 0L) | **88.0 (86W 4D 10L)** |
+| Greedy | 76.0 (58W 36D 6L) | 2.5 (0W 5D 95L) |
+| Stockfish level 0 | 13.5 | 0.0 |
+| Stockfish level 1 | 9.0 | 0.0 |
+| Stockfish level 2 | 6.0 | 0.0 |
+| Mean game length | 71–83 plies | 57–120 plies |
+
+Sampling resolves the anomaly of §2.4 — against the random mover it converts
+the greedy repetitions into wins (86 wins against 49; no repetitions at all,
+against 46 for greedy play: the sampled games run on to the length limit and
+are adjudicated won) — and reveals the shape of the learned policy: **the mode
+of the policy is far stronger than its average sample**. Drawing at
+temperature 1.0 means playing a 5% move one move in twenty, and against
+opposition that punishes blunders (the greedy mover, Stockfish) that is enough
+to lose nearly every game. The model knows one good move per position; it does
+not know a distribution of good moves.
+
+This has a practical consequence for strength evaluation: greedy play
+understates the model's style (it never gambles, so it never converts), while
+sampled play understates its strength. A level between the two (say T = 0.3–0.7,
+or temperature-scaled search) is the natural next knob.
+
+---
+
+## 5. Reproducing
 
 ```bash
 # on goblin (~/mistral-chesspretrain, venv in .venv, Stockfish at ~/bin/stockfish)
 .venv/bin/python -m chesspretrain.train --width 64  --layers 4  --name small              # 18 s
 .venv/bin/python -m chesspretrain.train                                  --name base   # default: 128x4, 262k games, 28 s
-.venv/bin/python -m chesspretrain.train --width 512 --layers 12 --games 1000000 --mup --name big   # 21 min
+.venv/bin/python -m chesspretrain.train --width 256 --layers 8  --games 1000000 --mup --name w256l8   # 6 min
+.venv/bin/python -m chesspretrain.train --width 512 --layers 12 --games 1000000 --mup --name big     # 21 min
+.venv/bin/python -m chesspretrain.train --width 768 --layers 14 --games 1000000 --mup --name w768l14 # 49 min
 
-.venv/bin/python -m chesspretrain.runner checkpoints/base/step-4096.pt     # full eval, ~6 min
-.venv/bin/python -m chesspretrain.runner checkpoints/small/step-4096.pt checkpoints/big/step-15625.pt
+.venv/bin/python -m chesspretrain.runner checkpoints/big/step-15625.pt                 # full eval
+.venv/bin/python -m chesspretrain.runner checkpoints/big/step-15625.pt --evals duels \
+    --force --duel-temperature 1.0 --tag t1.0                                          # sampled duels
 .venv/bin/python -u scripts/progression.py checkpoints/base 2000
 ```
 
 Results are written to `results/<run>/<step>/<eval>.json` (skipped when they
-exist; `--force` reruns) with a `summary.json` per checkpoint.
+exist; `--force` reruns; `--tag` keeps the variants of one checkpoint apart)
+with a `summary.json` per checkpoint.
 
-## 4. Limitations and next steps
+## 6. Limitations and next steps
 
-- **Scale and data are still small.** The big model saw 1M of 66.4M games; the
-  ceiling reported by the blog series is far away. Obvious next rungs: more
-  parquet files for the big model, and a 100M-parameter model (`--mup` now
-  makes width sweeps safe — the failed `big-nomup` run shows why it matters).
-- **Move selection is greedy.** Duels use the most likely legal move; the
-  random-mover draws and low conversion vs the random opponent are partly an
-  artifact of that. Sampling with temperature, or a search on top of the model
-  (as in the chess literature), would measure strength more fairly.
-- **Opponents are weak.** The ladder tops out at Stockfish level 0; a levels
-  1–5 ladder would place the big model's strength on a real curve.
+- **Data is the lever.** The width sweep is done and saturating; the obvious
+  next run retrains the 38M–99M models on 10M+ games (more parquet files) to
+  see where the ceiling actually is. At 66M games available, this is hours,
+  not days, on the 4080.
+- **Move selection is greedy or uniform-temperature.** §4 shows both extremes;
+  a temperature sweep (T = 0.3–1.0), or a shallow search over the model's
+  distribution, would find where the strength really is.
+- **Opponents are weak.** The ladder tops out at Stockfish level 2; a levels
+  0–10 curve (and Elo estimation from the scores) would place the models on
+  a human scale.
 - **Eval design notes.** The legality protocol follows the blog exactly, so
   numbers compare with its posts. Compression encodes each game with
   teacher-forced probabilities; the decoder uses the same batch-evaluated
   distributions, since per-prefix re-evaluation differs in floating point and
   can flip an arithmetic-coder boundary (documented in the module).
 - The end-of-game eval of the blog (P(end token) by way of ending) is not yet
-  implemented here; it would pair well with the free-play endings data in
-  `valid_uci.json`.
+  implemented here; the free-play "resignations" of w256l8 (§2.3) make it
+  worth porting.
