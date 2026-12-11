@@ -712,6 +712,89 @@ positions (12,000 uniform, 383 en passant, held-out):
 
 ![The world model over training.](figures/interpret-emergence.png)
 
+### 6.11 The rest of the state: threats, check, rights, and mobility
+
+Occupancy is not the whole of a chess position. This study probes the rest,
+on 30,000 held-out positions, same protocol:
+
+- **The attack map** — for every square, one of four classes: unattacked,
+  attacked by white, by black, or by both. A threat is a *relational* fact,
+  a function of the pieces and the geometry between them, so its
+  readability measures how much the model has computed beyond piece
+  locations. The answer: 0.806 mean accuracy against a 0.598 majority
+  baseline (0.848 on occupied squares). Threats are linearly readable —
+  at site 12, a layer shallower than occupancy peaks at.
+- **Check** — the side to move is in check in 7.1% of positions, and the
+  probe reads it at **0.984** balanced accuracy. Nearly perfect.
+- **The castling rights** — all four read at ~0.97. The rights state, which
+  changes only through moves that the tokens never mark, is tracked.
+- **An en passant capture being legal** — unreadable at chance, but the
+  class is 0.12% of positions: a dozen positives in the test games, so the
+  probe is underpowered rather than refuted.
+- **Mobility** — the number of legal moves, from five to eighty: R² =
+  **0.85**, MAE 3.3 moves against a mean-predictor's 8.7. The model tracks
+  a deep aggregate of the whole attack map.
+
+![Threats, check, castling rights, mobility.](figures/interpret-state.png)
+
+### 6.12 The value probe: who is winning, positionally
+
+The result probe (§6) reads the *outcome* of the game — a noisy coin, half
+decided after the probed position. The sharper question has a ground
+truth: Stockfish's evaluation of the position itself. 10,000 held-out
+positions evaluated at depth 12, probed from the side to move's
+perspective, with the material balance (from the same perspective) as the
+baseline:
+
+| probe | linear | two-layer MLP |
+|---|---|---|
+| the material balance | 0.537 | 0.553 |
+| the residual stream | **0.605** | **0.622** |
+| the residual + the material | **0.651** | — |
+
+The residual stream reads the evaluation *better than the material balance
+does*, and the two are complementary. The model encodes positional facts —
+structure, threats, king safety — beyond the count of wood. But the
+ceiling is instructive: 0.62 is far from 1, so what is there is a slice of
+positional understanding, not an evaluation function — consistent with the
+weak outcome probe of §6 and with what RL should eventually install.
+
+![The value probe.](figures/interpret-value.png)
+
+### 6.13 Steering: moving a piece in the model's mind
+
+Reading is correlation; the probe's directions claim to *be* the board.
+The test is to write with them. A piece's direction (the probe's weight
+row for that square and occupant) is added to the residual stream of a
+held-out position, scaled by the activation's own norm, and the model is
+asked what it wants to move. The measure is the raw origin logprob of the
+edited square against its *peer* squares — the other empty (or other
+own-piece) squares under the same edit — because any large perturbation
+flattens the peaked move distribution and lifts low-probability squares;
+only the contrast isolates the piece.
+
+- **The ghost**: a knight or queen written to an empty square. The probe
+  reads it back essentially perfectly (0.99-1.00), and the model's desire
+  to move from that square rises above the flattening floor: +0.90 vs
+  +0.15 nats at a quarter of the residual norm, growing to the raw argmax
+  *becoming* the ghost's square in 19% of positions at strength 2. A
+  random direction of the same norm moves nothing (the control shows no
+  edited-vs-peer separation), and writing a *different* piece's direction
+  makes the model consider that square too — the edit follows the
+  direction, not the square's history.
+- **The blinding**: the direction of a piece that really stands on the
+  square is subtracted. The probe reads the square as empty (0.89), the
+  model's desire to move that piece *falls* (−1.06 nats) while its peer
+  squares rise with the flattening (+1.15) — a clean double dissociation —
+  and when the model was about to move that piece, in 9% of positions it
+  now moves something else.
+
+The linear board representation is causally load-bearing: the model moves
+the pieces it is made to see, and stops moving the ones it is made to
+forget.
+
+![Steering: writing and blinding.](figures/interpret-steering.png)
+
 ## 7. Reproducing
 
 ```bash
@@ -738,6 +821,9 @@ positions (12,000 uniform, 383 en passant, held-out):
 .venv/bin/python scripts/behavior.py checkpoints/w768l14-g10M/step-156250.pt --out results/interpret/w768l14-g10M-behavior.json
 .venv/bin/python scripts/transpositions.py checkpoints/w768l14-g10M/step-156250.pt --out results/interpret/w768l14-g10M-transpositions.json
 .venv/bin/python scripts/emergence.py checkpoints/w768l14-g10M --out results/interpret/emergence-w768l14-g10M.json
+.venv/bin/python scripts/state.py checkpoints/w768l14-g10M/step-156250.pt --out results/interpret/w768l14-g10M-state.json
+.venv/bin/python scripts/value.py checkpoints/w768l14-g10M/step-156250.pt --out results/interpret/w768l14-g10M-value.json
+.venv/bin/python scripts/steer.py checkpoints/w768l14-g10M/step-156250.pt --out results/interpret/w768l14-g10M-steering.json
 ```
 
 Results are written to `results/<run>/<step>/<eval>.json` (skipped when they

@@ -828,6 +828,98 @@ def chart_interpret_emergence():
 
 
 
+def chart_interpret_state():
+    """The rest of the state: the attack map, check, the castling rights, the mobility."""
+    data = _interpret("w768l14-g10M", "-state")
+    figure, panels = plt.subplots(1, 2, figsize=(11, 3.8))
+
+    axes = panels[0]
+    attack = data["attack map"]
+    labels = ["the attack map\n(4 classes per square)", "occupied squares\nattacked right", "empty squares\nattacked right"]
+    values = [attack["mean accuracy"], attack["accuracy on occupied squares"], attack["accuracy on empty squares"]]
+    axes.bar(range(3), values, color=["tab:red", "tab:blue", "tab:gray"])
+    axes.axhline(attack["majority baseline"], color="gray", linestyle=":", linewidth=1,
+                 label=f"the majority baseline ({attack['majority baseline']:.3f})")
+    for index, value in enumerate(values):
+        axes.text(index, value + 0.01, f"{value:.3f}", ha="center", fontsize=9)
+    axes.set_ylim(0.5, 1.0)
+    axes.set_xticks(range(3), labels, fontsize=8)
+    axes.set_ylabel("accuracy")
+    axes.set_title("is this square attacked, and by whom", fontsize=10)
+    axes.legend(loc="upper center", bbox_to_anchor=(0.5, -0.2), fontsize=8)
+    axes.grid(True, axis="y", alpha=0.3)
+
+    axes = panels[1]
+    facts = data["binary facts"]
+    names = ["in check", "white O-O", "white O-O-O", "black O-O", "black O-O-O", "e.p. available\n(too rare to read)"]
+    keys = ["check", "castling right: white kingside", "castling right: white queenside",
+            "castling right: black kingside", "castling right: black queenside", "en passant available"]
+    values = [facts[key]["balanced accuracy"] for key in keys]
+    axes.bar(range(len(values)), values, color=["tab:red"] * 5 + ["tab:gray"])
+    axes.axhline(0.5, color="gray", linestyle=":", linewidth=1, label="chance")
+    for index, value in enumerate(values):
+        axes.text(index, value + 0.005, f"{value:.2f}", ha="center", fontsize=8)
+    axes.set_ylim(0, 1.1)
+    axes.set_xticks(range(len(values)), names, fontsize=7)
+    axes.set_ylabel("balanced accuracy")
+    axes.set_title(f"check and the castling rights; mobility r2 = {data['mobility']['r2']:.2f}", fontsize=10)
+    axes.legend(loc="upper center", bbox_to_anchor=(0.5, -0.2), fontsize=8)
+    axes.grid(True, axis="y", alpha=0.3)
+    figure.tight_layout()
+    save(figure, "interpret-state.png")
+
+
+def chart_interpret_value():
+    """The value probe: Stockfish's evaluation read out of the residual stream."""
+    data = _interpret("w768l14-g10M", "-value")
+    figure, axes = plt.subplots(figsize=(7, 3.8))
+    r2 = data["r2"]
+    names = ["the material\nbalance", "the material\nbalance, MLP", "the residual\nstream", "the residual\nstream, MLP",
+             "the residual\n+ the material"]
+    values = [r2["material (side to move), linear"], r2["material (side to move), mlp"],
+              r2["residual stream, linear"], r2["residual stream, mlp"], r2["residual + material, linear"]]
+    colors = ["tab:gray", "tab:gray", "tab:red", "tab:red", "tab:purple"]
+    axes.bar(range(len(values)), values, color=colors)
+    for index, value in enumerate(values):
+        axes.text(index, value + 0.01, f"{value:.2f}", ha="center", fontsize=9)
+    axes.set_xticks(range(len(values)), names, fontsize=8)
+    axes.set_ylabel("r2 against Stockfish's evaluation (depth 12)")
+    axes.set_title("Who is winning: the evaluation read from the residual stream beats the material balance")
+    axes.grid(True, axis="y", alpha=0.3)
+    save(figure, "interpret-value.png")
+
+
+def chart_interpret_steering():
+    """Steering: a piece written into the residual stream, and a piece removed from it."""
+    data = _interpret("w768l14-g10M", "-steering")
+    alphas = [str(alpha) for alpha in data["alphas"]]
+    figure, panels = plt.subplots(1, 2, figsize=(11, 3.8), sharey=True)
+
+    for axes, (name, control, title) in zip(panels, (
+            ("ghost", "ghost control (random direction)", "a ghost piece written to an empty square"),
+            ("blinded", "blinded control (random direction)", "a real piece subtracted from its square"))):
+        for label, key, color in (("the edited square", "delta origin logprob", "tab:red"),
+                                  ("its peer squares (the flattening floor)", "delta logprob, peer squares", "tab:orange")):
+            axes.plot(range(len(alphas)), [data["results"][name][alpha][key] for alpha in alphas],
+                      "o-", color=color, label=label)
+        axes.plot(range(len(alphas)),
+                  [data["results"][control][alpha]["delta origin logprob"] for alpha in alphas],
+                  "o--", color="gray", label="a random direction, on the same square")
+        axes.set_xlabel("edit strength (fraction of the residual norm)")
+        axes.set_title(title, fontsize=10)
+        axes.grid(True, alpha=0.3)
+        if name == "ghost":
+            axes.annotate("the model's raw move\nbecomes this square\n(19% of positions)", (3, 6.7),
+                          xytext=(1.2, 5.2), fontsize=8, arrowprops=dict(arrowstyle="->"))
+    panels[0].set_ylabel("change in the square's raw origin logprob")
+    handles, labels = panels[0].get_legend_handles_labels()
+    figure.legend(handles, labels, loc="lower center", ncol=3, frameon=False)
+    figure.suptitle("Steering the residual stream: writing a piece in, and blinding the model to one", y=1.02)
+    figure.tight_layout(rect=(0, 0.09, 1, 1))
+    save(figure, "interpret-steering.png")
+
+
+
 if __name__ == "__main__":
     chart_scaling()
     chart_compression()
@@ -850,8 +942,13 @@ if __name__ == "__main__":
     chart_interpret_behavior()
     chart_interpret_transpositions()
     chart_interpret_emergence()
+    chart_interpret_state()
+    chart_interpret_value()
+    chart_interpret_steering()
     chart_calibration()
     chart_openings()
+
+
 
 
 
