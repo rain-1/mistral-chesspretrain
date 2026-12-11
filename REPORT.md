@@ -97,6 +97,8 @@ Every model finds **strong players' games harder to predict** than the games of
 all ratings (+0.02–0.07 loss). Stronger players presumably play more diverse,
 less "dataset-typical" moves.
 
+![Held-out loss against the width sweep.](figures/scaling.png)
+
 ### 2.2 Legal-move rate and move agreement (teacher-forced)
 
 Before every move of the held-out games, the model predicts greedily: most
@@ -162,10 +164,14 @@ Reading the ladder:
 - The score **against the random mover dips for the stronger models** (82 at
   0.8M vs 67–77 for the 6M–99M models): greedy play repeats itself, and the
   stronger models steer into drawish repetitions (66 draws for w256l8) rather
-  than converting their advantage — see the temperature experiment below.
+  than converting their advantage — the move-level sampler of §4.2 converts
+  at 91 with zero losses.
+
 - Stockfish at its low levels draws its randomness from the clock, so its
   scores vary between runs (big scored 20.5 against level 0 in an earlier run,
   13.5 in the reported one); the ladder shape is stable.
+
+![The opponent ladder across the sweep.](figures/ladder.png)
 
 ### 2.5 Compressive power
 
@@ -183,6 +189,8 @@ probabilities; one coded stream per game, round-trip verified):
 | Order-0 code (token frequencies) | 820 | |
 | Uniform (log₂ 67 per token) | 839 | |
 | gzip of the UCI text | 931 | |
+
+![Compressive power against the baselines.](figures/compression.png)
 
 The sweep compresses held-out chess games up to **4.9× better than gzip on the
 same text** — and the compression curve has the same shape as the loss: it
@@ -221,6 +229,8 @@ then the model is right on four forced moves out of five, with under one bit
 of entropy, and its probability mass sits on the legal origins 99% of the time
 in open positions.
 
+![Entropy by number of legal moves.](figures/calibration.png)
+
 ### 2.7 Openings vs other sequences
 
 Perplexity by phase of the held-out games (first 10 plies vs plies 20–40 vs the
@@ -242,6 +252,8 @@ parameters and data pay. Per-opening numbers agree (w768l14: Philidor 2.03,
 Caro-Kann 2.01, Modern 2.37 on the first 10 plies) and are tabulated in
 `results/*/openings.json`.
 
+![Perplexity by phase of the game.](figures/openings.png)
+
 ### 2.8 What the model learns first
 
 Legal-move rate and move agreement at every saved checkpoint of the base run
@@ -256,6 +268,8 @@ Legality is a property of the *positions*, and it is learned within the first
 hundred steps; agreement with the moves actually played is a property of
 *chess strength* and grows slowly for the whole run. The two metrics cleanly
 separate "learned the rules" from "learned to play".
+
+![What the model learns first.](figures/progression.png)
 
 ---
 
@@ -279,14 +293,24 @@ architectures, not more width. (The small/base pair, trained on 262k games,
 cannot be compared to the sweep numerically — 4× less data — but the
 legality/agreement/compression curves above are continuous across it.)
 
-## 4. Greedy play vs sampling: the mode is stronger than the mean
+## 4. Sampling from the policy: enumerate the legal moves, renormalize — and the samples play at strength
 
-The duel eval plays the model's most likely legal move. A temperature sweep
-(T = 0.3, 0.5, 0.7, 1.0 — the model's moves drawn from its distribution over
-the legal moves at that temperature; results tagged `t<temperature>`) shows
-there is no useful middle ground:
+The duel eval first played the model's most likely legal move (greedy), then
+sampled by drawing the origin square from the model's distribution over the
+origins that have a legal move, then the destination given that origin
+(results tagged `t<temperature>`). That first temperature sweep showed
+strength vanishing at the first sampling step (§4.1) — but it sampled the
+*decomposition* of a move, not the moves themselves: origins are weighted per
+origin, not per move, so an origin with a single legal destination carries far
+more mass than the move-level distribution gives it, and the sampler constantly
+drew from the strange tail of the policy.
 
-Score per 100 games, big (38M) — w768l14 (99M) behaves identically:
+Enumerating the legal moves and restricting the sampler to them — the model's
+joint probability P(origin) × P(destination | origin), renormalized over the
+legal moves (`search.sample_legal_move`, results tagged `t<temperature>j`) —
+changes the picture completely.
+
+### 4.1 The two-step sampler (origin, then destination) — big (38M), per 100 games
 
 | Opponent | Greedy | T=0.3 | T=0.5 | T=0.7 | T=1.0 |
 |---|---|---|---|---|---|
@@ -299,38 +323,86 @@ Score per 100 games, big (38M) — w768l14 (99M) behaves identically:
 (w768l14: greedy 77.5 / 75.5 / 12 / 9 / 5, at T=0.3–0.7: 90.5–91 against
 random, 3.0–3.5 against the greedy mover, 0 at every Stockfish level.)
 
-Three conclusions:
+### 4.2 The move-level sampler — the same model, the same opponents
 
-- **The transition is razor-sharp.** The gentlest sampling (T=0.3, where a move
-  needs only ~30% of the top move's logit to be drawn) already destroys play
-  against real opposition: 76 → 6.5 against the greedy mover, 13.5 → 0 against
-  Stockfish level 0. Strength does not degrade with temperature; it vanishes
-  between T=0 and the first sampling at all. One sub-modal move every few
-  dozen is enough for a one-move-lookahead materialist to win.
-- **Sampling converts where the opposition cannot punish it.** Against the
-  random mover every sampled policy scores ~88–91 (85+ wins) against greedy
-  play's 74.5: sampling breaks the repetition loops that greedy play steers
-  into (46 repetition draws for greedy; none for sampled — the games run to
-  the length limit and are adjudicated won). The greedy-vs-random "dip" of
-  §2.4 is an artifact of mode selection, not of strength.
-- **The policy is a spike, not a distribution.** At every temperature the
-  model is either at full strength (the mode) or near-zero strength
-  (everything else), on both models alike — the alternatives to the top move
-  are not "other good moves", they are bad moves. For strength, the right
-  recipe is argmax — or search over argmax-like moves, as in the
-  model-plus-search chess literature — never sampling.
+| Opponent | Greedy | T=0.5, joint | T=1.0, joint |
+|---|---|---|---|
+| Random | 74.5 (49W 51D 0L) | **91.0** (82W 18D 0L) | 90.5 (81W 19D 0L) |
+| Greedy mover | 76.0 (58W 36D 6L) | **78.5** (65W 27D 8L) | 62.5 (52W 21D 27L) |
+| Stockfish level 0 | 13.5 | 12.0 (11W) | 0 |
+| Stockfish level 1 | 9.0 | 7.0 | 0 |
+| Stockfish level 2 | 6.0 | 5.5 | 0 |
 
-This has a practical consequence for strength evaluation: greedy play
-understates the model's style (it never gambles, so it never converts), while
-sampled play understates its strength. A level between the two (say T = 0.3–0.7,
-or temperature-scaled search) is the natural next knob.
+![Strength against the temperature: the two-step sampler on the left, the move-level sampler on the right.](figures/temperature.png)
+
+The conclusions of the first sweep, revised:
+
+- **The move-level sampler plays at full strength at moderate temperature.**
+  At T = 0.5 the model matches its greedy policy against the greedy mover
+  (78.5 against 76.0) and against Stockfish (12.0 / 7.0 / 5.5 against 13.5 /
+  9.0 / 6.0), while converting against the random mover better than greedy
+  play ever does (91.0, with zero losses — sampling breaks the repetition
+  loops that mode selection steers into: 46 repetition draws for greedy,
+  none here). At T = 1.0 the degradation is graceful (62.5 against the greedy
+  mover) instead of total (2.5).
+- **The earlier collapse was a sampler artifact, not a policy property.** The
+  two-step sampler inflates the mass of rarely-playable origins and so draws
+  strange moves; the move-level distribution is sharp but meaningful. The
+  policy is not a pure spike: it knows a good move *and* a few decent ones —
+  it just puts very little weight on the rest, which still costs the full
+  temperature range against Stockfish (0 at T = 1.0).
+- **The practical recipe:** for pure strength, the greedy policy; for
+  converting, or for varied moves, move-level sampling at T ≈ 0.5 — it is the
+  same strength, and it finishes games.
+
+## 5. A search the model prunes: alpha-beta over the policy
+
+If the policy knows which moves are worth playing, it should also know which
+moves are worth *searching*. The search eval (`search` in the runner) plays a
+negamax with alpha-beta where the model does the pruning and the ordering: at
+each node only the top-8 most likely legal moves (by the model's joint
+move-level probabilities) are searched, best-first — best-first ordering is
+what makes alpha-beta effective — and the leaves are scored by material, a
+static evaluator that knows nothing but piece values.
+
+Big (38M), depth 2 (50 games per opponent) and depth 3 (16 games per opponent,
+a spot check — the search costs ~4 s per game at depth 2, ~25 s at depth 3):
+
+| Opponent | Policy (greedy) | Search, depth 2 | Search, depth 3 |
+|---|---|---|---|
+| Greedy mover | 76.0% | **98.0%** (49/50, 0 losses) | **100%** (16/16) |
+| Stockfish level 0 | 13.5% | 6.0% | 6.3% (1/16) |
+| Stockfish level 1 | 9.0% | 4.0% | 6.3% (1/16) |
+| Stockfish level 2 | 6.0% | 6.0% | 6.3% (1/16) |
+| Mean game length vs greedy | 74 plies | 50 plies | 42 plies |
+
+![The policy against the alpha-beta search that the model prunes.](figures/search.png)
+
+- **The search crushes the materialist.** The greedy mover is a one-ply
+  material evaluator; a depth-2 search of material leaves, pruned and ordered
+  by the model, sees the reply and beats it 98–100%, winning in half the
+  plies. The model's pruning is good enough that a search over 8 moves per
+  node finds everything the tactic needs — including mates that the greedy
+  policy often misses.
+- **But the search loses to Stockfish where the policy did not.** The
+  material-only leaf knows nothing of king safety, pawn structure or piece
+  activity — the positional knowledge that lives in the policy (it was
+  trained on 1M human games) is thrown away at the leaf, and Stockfish
+  exploits it. The raw policy scores 13.5% against level 0; the search, 6%.
+  The model is a better *evaluator* than material, but a worse one than
+  Stockfish: the natural next step is a leaf that combines both — material
+  plus the policy's own view of the position — or a deeper search with a
+  model-based value function.
+- The depth-3 spot check changed little (the top-8 pruning limits what
+  deeper search can find); the leaf, not the depth, is the bottleneck.
 
 ---
 
-## 5. Reproducing
+## 6. Reproducing
 
 ```bash
 # on goblin (~/mistral-chesspretrain, venv in .venv, Stockfish at ~/bin/stockfish)
+# the charts, from the synced results: python scripts/figures.py
 .venv/bin/python -m chesspretrain.train --width 64  --layers 4  --name small              # 18 s
 .venv/bin/python -m chesspretrain.train                                  --name base   # default: 128x4, 262k games, 28 s
 .venv/bin/python -m chesspretrain.train --width 256 --layers 8  --games 1000000 --mup --name w256l8   # 6 min
@@ -339,7 +411,9 @@ or temperature-scaled search) is the natural next knob.
 
 .venv/bin/python -m chesspretrain.runner checkpoints/big/step-15625.pt                 # full eval
 .venv/bin/python -m chesspretrain.runner checkpoints/big/step-15625.pt --evals duels \
-    --force --duel-temperature 1.0 --tag t1.0                                          # sampled duels
+    --force --duel-temperature 0.5 --tag t0.5j                                     # move-level sampled duels
+.venv/bin/python -m chesspretrain.runner checkpoints/big/step-15625.pt --evals search \
+    --search-depth 2 --search-games 50 --tag s2                                   # the model-guided search
 .venv/bin/python -u scripts/progression.py checkpoints/base 2000
 ```
 
@@ -347,18 +421,21 @@ Results are written to `results/<run>/<step>/<eval>.json` (skipped when they
 exist; `--force` reruns; `--tag` keeps the variants of one checkpoint apart)
 with a `summary.json` per checkpoint.
 
-## 6. Limitations and next steps
+## 7. Limitations and next steps
 
 - **Data is the lever.** The width sweep is done and saturating; the obvious
   next run retrains the 38M–99M models on 10M+ games (more parquet files) to
   see where the ceiling actually is. At 66M games available, this is hours,
   not days, on the 4080.
-- **Move selection: argmax or search, not sampling.** The temperature sweep of
-  §4 (T = 0.3–1.0) found no useful middle ground — strength vanishes at the
-  first sampling step. The natural follow-ups are a shallow search over the
-  model's top-k moves (minimax on the model's distribution, as in the
-  model-plus-search chess literature), and an Elo estimate from a longer
-  Stockfish level curve.
+- **The search leaf is the bottleneck.** §5 shows the model prunes and orders
+  a search well enough to crush a materialist, but the material-only leaves
+  lose to Stockfish what the raw policy wins. The next steps there are a leaf
+  that combines material with the model's own view (or a learned value
+  function), and a deeper search over more moves per node.
+- **Sampling now means the move-level sampler.** The duels at a positive
+  temperature sample from the renormalized joint distribution over the legal
+  moves (§4.2); the old origin-then-destination sampler's runs remain in the
+  results as the `t0.3`–`t1.0` tags, and the joint runs as `t0.5j`, `t1.0j`.
 - **Opponents are weak.** The ladder tops out at Stockfish level 2; a levels
   0–10 curve (and Elo estimation from the scores) would place the models on
   a human scale.
