@@ -9,11 +9,13 @@ progression script prints it; its numbers are embedded here).
 """
 
 import json
+import math
 import sys
 from pathlib import Path
 
 import matplotlib
 import matplotlib.pyplot as plt
+import numpy
 
 matplotlib.use("Agg")
 
@@ -64,7 +66,7 @@ def chart_scaling():
     axes.set_xlabel("parameters")
     axes.set_ylabel("held-out loss")
     axes.set_title("The loss against the width sweep (1M games for the last three)")
-    axes.legend()
+    axes.legend(loc="upper center", bbox_to_anchor=(0.5, -0.18), fontsize=8)
     axes.grid(True, which="both", alpha=0.3)
     save(figure, "scaling.png")
 
@@ -82,7 +84,7 @@ def chart_compression():
     axes.set_xlabel("parameters")
     axes.set_ylabel("bits per held-out game")
     axes.set_title("Compressive power against the baselines")
-    axes.legend(fontsize=8)
+    axes.legend(loc="upper center", bbox_to_anchor=(0.5, -0.18), fontsize=8, ncol=2)
     axes.grid(True, which="both", alpha=0.3)
     save(figure, "compression.png")
 
@@ -94,7 +96,7 @@ def chart_progression():
     axes.set_xlabel("training step (base run, 262k games)")
     axes.set_ylabel("fraction")
     axes.set_title("What the model learns first: the rules, then the play")
-    axes.legend()
+    axes.legend(loc="upper center", bbox_to_anchor=(0.5, -0.18), fontsize=8)
     axes.grid(True, which="both", alpha=0.3)
     save(figure, "progression.png")
 
@@ -110,7 +112,7 @@ def chart_ladder():
     axes.set_xticks(range(len(OPPONENTS)), OPPONENT_LABELS)
     axes.set_ylabel("score per 100 games (greedy play)")
     axes.set_title("The opponent ladder across the sweep")
-    axes.legend(fontsize=8)
+    axes.legend(loc="upper center", bbox_to_anchor=(0.5, -0.18), fontsize=8, ncol=5)
     axes.grid(True, axis="y", alpha=0.3)
     save(figure, "ladder.png")
 
@@ -136,8 +138,10 @@ def chart_temperature():
     right.set_title("sampling the legal moves (renormalized)")
     for axes in (left, right):
         axes.set_xlabel("temperature (0 = greedy)")
-        axes.legend(fontsize=7)
         axes.grid(True, alpha=0.3)
+    handles, labels = left.get_legend_handles_labels()
+    figure.legend(handles, labels, loc="lower center", ncol=5, fontsize=7,
+                  bbox_to_anchor=(0.5, -0.08))
     left.set_ylabel("score per 100 games (big, 38M)")
     save(figure, "temperature.png")
 
@@ -153,31 +157,115 @@ def chart_data_scaling():
     duels = [result(path, "duels") for path, _, _ in runs]
     compression = [result(path, "compression") for path, _, _ in runs]
     games = [1, 5, 10]
+    law, parameters = _data_law([(1, losses[0]["validation"]["loss"]), (5, losses[1]["validation"]["loss"]),
+                                 (10, losses[2]["validation"]["loss"])])
+    span = numpy.logspace(0, math.log10(20), 100)  # the fit, from 1M to 20M games
 
     figure, (loss_axes, ladder_axes, compression_axes) = plt.subplots(1, 3, figsize=(11, 3.2))
     loss_axes.semilogx(games, [e["validation"]["loss"] for e in losses], "o-", label="validation")
     loss_axes.semilogx(games, [e["strong"]["loss"] for e in losses], "s--", label="strong (both ≥2200)")
+    loss_axes.semilogx(span, [law(d) for d in span], ":", color="tab:blue",
+                       label="power law fitted to the three points")
+    loss_axes.plot(10, law(10) - WIDTH_OFFSET, "*", color="tab:red", markersize=14,
+                   label="predicted: w768l14 on 10M games")
     loss_axes.set_ylabel("held-out loss")
     loss_axes.set_title("The loss against the games of training")
-    loss_axes.legend(fontsize=8)
+    loss_axes.legend(loc="upper center", bbox_to_anchor=(0.5, -0.18), fontsize=7)
 
     ladder_axes.semilogx(games, [d["stockfish-l0"]["score"] for d in duels], "o-", color="tab:red")
     ladder_axes.semilogx(games, [d["stockfish-l1"]["score"] for d in duels], "^-", color="tab:orange")
     ladder_axes.semilogx(games, [d["greedy"]["score"] for d in duels], "s-", color="tab:gray")
     ladder_axes.set_ylabel("score per 100 games")
     ladder_axes.set_title("Playing strength")
-    ladder_axes.legend(["Stockfish level 0", "Stockfish level 1", "greedy mover"], fontsize=8)
+    ladder_axes.legend(["Stockfish level 0", "Stockfish level 1", "greedy mover"],
+                       loc="upper center", bbox_to_anchor=(0.5, -0.18), fontsize=7)
 
     compression_axes.semilogx(games, [c["model"]["bits_per_game"] for c in compression], "o-")
     compression_axes.axhline(931, color="gray", linestyle=":", label="gzip of the UCI text")
     compression_axes.set_ylabel("bits per held-out game")
     compression_axes.set_title("Compressive power")
-    compression_axes.legend(fontsize=8)
+    compression_axes.legend(loc="upper center", bbox_to_anchor=(0.5, -0.18), fontsize=7)
 
     for axes in (loss_axes, ladder_axes, compression_axes):
         axes.set_xlabel("training games (millions)")
         axes.grid(True, which="both", alpha=0.3)
     save(figure, "data-scaling.png")
+
+
+def _curve(name, smooth=200):
+    """The train loss against the games seen, from training.json of a run."""
+
+
+    curves = json.load(open(RESULTS / "curves" / name / "training.json"))["curves"]
+    loss = numpy.array(curves["train_loss"], dtype=float)
+    if smooth > 1 and len(loss) > smooth:
+        loss = numpy.convolve(loss, numpy.ones(smooth) / smooth, mode="valid")
+    games = (numpy.array(curves["step"][:len(loss)]) + 1) * 64
+    return games, loss
+
+
+# The 99M run on 10M games: its printed progress while it trains (games seen, train loss)
+W768_G10M_IN_FLIGHT = [(1_000_000, 1.243), (2_000_000, 1.112)]
+WIDTH_OFFSET = 0.0088  # the 99M model's advantage over the 38M one, measured at 1M games (0.9273 vs 0.9361)
+
+
+def chart_scaling_curves():
+    """The loss curves of every run, the in-flight 99M run, and the prediction for it."""
+    figure, (linear, loglog) = plt.subplots(1, 2, figsize=(11, 3.8))
+    past = [("small", "small (0.2M, 262k games)"), ("base", "base (0.8M, 262k)"),
+            ("w256l8", "w256l8 (6.3M, 1M)"), ("big", "big (38M, 1M)"), ("w768l14", "w768l14 (99M, 1M)")]
+    for name, label in past:
+        games, loss = _curve(name)
+        for axes in (linear, loglog):
+            axes.plot(games, loss, linewidth=0.8, alpha=0.45, label=label)
+
+    games, loss = _curve("big-g10M")
+    for axes in (linear, loglog):
+        axes.plot(games, loss, linewidth=1.6, color="tab:blue", label="big-g10M (38M, 10M)")
+    games5, loss5 = _curve("big-g5M")
+    for axes in (linear, loglog):
+        axes.plot(games5, loss5, linewidth=1.2, color="tab:cyan", alpha=0.8, label="big-g5M (38M, 5M)")
+
+    # The in-flight 99M run: the losses printed so far, and the prediction for the rest
+    in_flight = numpy.array(W768_G10M_IN_FLIGHT, dtype=float)
+    for axes in (linear, loglog):
+        axes.plot(in_flight[:, 0], in_flight[:, 1], "o", color="tab:red", markersize=5,
+                  label="w768l14-g10M (99M, measured so far)")
+        axes.plot(games, loss - WIDTH_OFFSET, "--", color="tab:red", linewidth=1.4,
+                  label="prediction: the big-g10M curve, less the width offset")
+        axes.axhline(0.8245 - WIDTH_OFFSET, color="tab:red", linestyle=":", linewidth=1)
+    linear.annotate(f"predicted final: {0.8245 - WIDTH_OFFSET:.3f}", (2_500_000, 0.8157),
+                    textcoords="offset points", xytext=(0, -14), fontsize=8, color="tab:red")
+
+    linear.set_xlabel("games seen")
+    linear.set_ylabel("train loss")
+    linear.set_title("The loss curves of the runs (linear axes)")
+    loglog.set_xscale("log")
+    loglog.set_yscale("log")
+    loglog.set_xlabel("games seen (log)")
+    loglog.set_ylabel("train loss (log)")
+    loglog.set_title("The same curves, log-log")
+    for axes in (linear, loglog):
+        axes.grid(True, which="both", alpha=0.3)
+    handles, labels = linear.get_legend_handles_labels()
+    figure.legend(handles, labels, loc="lower center", ncol=4, fontsize=7,
+                  bbox_to_anchor=(0.5, -0.10))
+    save(figure, "scaling-curves.png")
+
+
+def _data_law(points):
+    """
+    The power law fitted to the held-out loss against training games,
+    L(D) = c + a * D^-b, through the (games, loss) points, D in millions of
+    games. Fitted numerically; with three points the parameters are exactly
+    determined and the law passes through all three.
+    """
+    from scipy.optimize import curve_fit
+
+    games, losses = zip(*points)
+    (c, a, b), _ = curve_fit(lambda d, c, a, b: c + a * d ** -b, games, losses,
+                             p0=(0.8, 0.15, 0.5), maxfev=10_000)
+    return lambda d: c + a * d ** -b, (c, a, b)
 
 
 def chart_search():
@@ -197,7 +285,7 @@ def chart_search():
                     ["greedy mover", "Stockfish l0", "Stockfish l1", "Stockfish l2"])
     axes.set_ylabel("score, % of the games (big, 38M)")
     axes.set_title("The model prunes and orders an alpha-beta search of material leaves")
-    axes.legend(fontsize=8)
+    axes.legend(loc="upper center", bbox_to_anchor=(0.5, -0.18), fontsize=8, ncol=3)
     axes.grid(True, axis="y", alpha=0.3)
     save(figure, "search.png")
 
@@ -214,7 +302,7 @@ def chart_calibration():
     axes.set_xlabel("legal moves in the position")
     axes.set_ylabel("entropy of the next-token distribution (bits)")
     axes.set_title("Certainty where forced, spread where open")
-    axes.legend()
+    axes.legend(loc="upper center", bbox_to_anchor=(0.5, -0.18), fontsize=8)
     axes.grid(True, alpha=0.3)
     save(figure, "calibration.png")
 
@@ -232,7 +320,7 @@ def chart_openings():
     axes.set_xticks(range(len(phases)), [name for _, name in phases])
     axes.set_ylabel("perplexity")
     axes.set_title("Openings are memorized early; the middlegame pays with scale")
-    axes.legend(fontsize=8)
+    axes.legend(loc="upper center", bbox_to_anchor=(0.5, -0.18), fontsize=8, ncol=5)
     axes.grid(True, axis="y", alpha=0.3)
     save(figure, "openings.png")
 
@@ -245,6 +333,7 @@ if __name__ == "__main__":
     chart_temperature()
     chart_search()
     chart_data_scaling()
+    chart_scaling_curves()
     chart_calibration()
     chart_openings()
     print(f"\n{len(list(FIGURES.glob('*.png')))} charts in {FIGURES}/")

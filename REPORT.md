@@ -338,6 +338,22 @@ Readings:
   the question it answers is whether capacity earns its keep once data is
   abundant — the number to beat is 0.824.
 
+**The fitted law, and the prediction.** The three data points of the 38M model
+fit a clean power law, L(D) = c + a·D^−b with D the training games in
+millions:
+
+    L(D) = 0.778 + 0.158 · D^(−0.53)
+
+It passes through all three measured points, and extrapolates to 0.810 at
+20M games and 0.795 at the whole 66M-game dataset — the curve is far from
+flat. The prediction for the in-flight 99M run is the same law shifted by the
+width advantage measured at 1M games (0.9273 against 0.9361, −0.009): a
+final held-out loss of **≈ 0.816**, against big-g10M's 0.824. The training
+curves of every run, the in-flight run's measured losses, and that
+prediction (dashed: the big-g10M curve less the width offset):
+
+![The loss curves of the runs, and the prediction for the in-flight 99M run — linear and log-log.](figures/scaling-curves.png)
+
 ## 4. Sampling from the policy: enumerate the legal moves, renormalize — and the samples play at strength
 
 The duel eval first played the model's most likely legal move (greedy), then
