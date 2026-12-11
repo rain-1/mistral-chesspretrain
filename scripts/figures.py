@@ -142,6 +142,44 @@ def chart_temperature():
     save(figure, "temperature.png")
 
 
+def chart_data_scaling():
+    """The data-scaling runs of the 38M model: 1M, 5M and 10M training games."""
+    runs = [("big/step-15625", "1M", 1), ("big-g5M/step-78125", "5M", 5), ("big-g10M/step-156250", "10M", 10)]
+
+    def result(path, name):
+        return json.load(open(RESULTS / path / f"{name}.json"))["result"]
+
+    losses = [result(path, "loss") for path, _, _ in runs]
+    duels = [result(path, "duels") for path, _, _ in runs]
+    compression = [result(path, "compression") for path, _, _ in runs]
+    games = [1, 5, 10]
+
+    figure, (loss_axes, ladder_axes, compression_axes) = plt.subplots(1, 3, figsize=(11, 3.2))
+    loss_axes.semilogx(games, [e["validation"]["loss"] for e in losses], "o-", label="validation")
+    loss_axes.semilogx(games, [e["strong"]["loss"] for e in losses], "s--", label="strong (both ≥2200)")
+    loss_axes.set_ylabel("held-out loss")
+    loss_axes.set_title("The loss against the games of training")
+    loss_axes.legend(fontsize=8)
+
+    ladder_axes.semilogx(games, [d["stockfish-l0"]["score"] for d in duels], "o-", color="tab:red")
+    ladder_axes.semilogx(games, [d["stockfish-l1"]["score"] for d in duels], "^-", color="tab:orange")
+    ladder_axes.semilogx(games, [d["greedy"]["score"] for d in duels], "s-", color="tab:gray")
+    ladder_axes.set_ylabel("score per 100 games")
+    ladder_axes.set_title("Playing strength")
+    ladder_axes.legend(["Stockfish level 0", "Stockfish level 1", "greedy mover"], fontsize=8)
+
+    compression_axes.semilogx(games, [c["model"]["bits_per_game"] for c in compression], "o-")
+    compression_axes.axhline(931, color="gray", linestyle=":", label="gzip of the UCI text")
+    compression_axes.set_ylabel("bits per held-out game")
+    compression_axes.set_title("Compressive power")
+    compression_axes.legend(fontsize=8)
+
+    for axes in (loss_axes, ladder_axes, compression_axes):
+        axes.set_xlabel("training games (millions)")
+        axes.grid(True, which="both", alpha=0.3)
+    save(figure, "data-scaling.png")
+
+
 def chart_search():
     """The policy against the alpha-beta search that the model prunes and orders."""
     policy = json.load(open(RESULTS / "big/step-15625/duels.json"))["result"]
@@ -206,6 +244,7 @@ if __name__ == "__main__":
     chart_ladder()
     chart_temperature()
     chart_search()
+    chart_data_scaling()
     chart_calibration()
     chart_openings()
     print(f"\n{len(list(FIGURES.glob('*.png')))} charts in {FIGURES}/")

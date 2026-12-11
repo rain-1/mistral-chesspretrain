@@ -273,7 +273,9 @@ separate "learned the rules" from "learned to play".
 
 ---
 
-## 3. Scaling: the width sweep and the data ceiling
+## 3. Scaling: the width sweep, the data ceiling, and breaking it
+
+### 3.1 The width sweep
 
 The five runs trace the loss against size (small and base see 262k games; the
 three sweep models see 1M):
@@ -292,6 +294,49 @@ parameter-limited**: the next experiment is more games for the big
 architectures, not more width. (The small/base pair, trained on 262k games,
 cannot be compared to the sweep numerically — 4× less data — but the
 legality/agreement/compression curves above are continuous across it.)
+
+### 3.2 Breaking the ceiling: the data scaling
+
+The 38M model was retrained on 5M and 10M games, the same recipe (μP, batch
+64, cosine), 1h45m and 3h30m on the RTX 4080. Every metric improves,
+monotonically, with no sign of saturation — and the validation–strong gap all
+but disappears (strong players' games become as predictable as everyone's):
+
+| big (38M) | 1M games | 5M games | 10M games |
+|---|---|---|---|
+| Held-out loss (validation) | 0.936 | 0.845 | **0.824** |
+| Held-out loss (strong ≥2200) | 0.956 | 0.853 | **0.829** |
+| Train loss at the end | 0.936 | 0.849 | 0.830 |
+| Move agreement | 42.2% | 46.5% | **47.6%** |
+| Legal moves (greedy) | 98.4% | 99.4% | **99.5%** |
+| vs greedy mover | 76.0 | 82.0 | **85.0** (71W 1L) |
+| vs Stockfish level 0 | 13.5 | 34.5 | **42.5** (36W 13D) |
+| vs Stockfish level 1 / 2 | 9.0 / 6.0 | 16.0 / 17.5 | **23.0 / 21.5** |
+| Search (depth 2) vs SF level 0 | 6.0 | 9.0 | **15.5** |
+| Compression (bits/game) | 191 | 173 | **169** |
+| Forced positions: predicts the move | 81.2% | 88.9% | **91.1%** |
+| Openings ppl (first 10 plies / middlegame) | 2.18 / 2.57 | 2.16 / 2.35 | **2.16 / 2.30** |
+
+![Data scaling of the 38M model: loss, playing strength, compression.](figures/data-scaling.png)
+
+Readings:
+
+- **Data bought ten times what width bought.** The last 2.6× of parameters
+  (38M→99M, at 1M games) improved the loss by 0.009; the last 10× of data (1M
+  → 10M games, at 38M params) improved it by 0.112 — and is still descending.
+  At this scale, games are the scarce resource, not parameters.
+- **The strength ladder tracks the loss.** The Stockfish-level-0 score more
+  than tripled (13.5 → 42.5), the greedy mover is now nearly always beaten
+  (85/100 with one loss), and even the material-leaf search wins 15.5% against
+  level 0 where it won 6% at 1M games — better priors make the same search
+  better.
+- **No overfitting yet**: train and validation losses are within 0.005 at
+  10M games, and 15% of the dataset has been consumed. The strong-split gap
+  fell from 0.019 to 0.004 nats: with five times more data, the games of
+  strong players stop being a special case.
+- The 99M model retrained on 10M games is in flight at the time of writing;
+  the question it answers is whether capacity earns its keep once data is
+  abundant — the number to beat is 0.824.
 
 ## 4. Sampling from the policy: enumerate the legal moves, renormalize — and the samples play at strength
 
