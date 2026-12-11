@@ -382,6 +382,24 @@ and the measured curve of the 99M run:
 
 ![The loss curves of the runs, the prediction that was made for the 99M run, and its measured curve — linear and log-log.](figures/scaling-curves.png)
 
+The fitted law of the 38M model, the same-shape law of the 99M one anchored
+at its 10M-game point, and both extrapolated to the whole dataset:
+
+![The data-scaling laws of the two big models, extrapolated to 66M games.](figures/scaling-laws.png)
+
+The full training run of the 99M model against that prediction, day of the
+launch:
+
+![The 99M run's measured curve against the prediction made for it.](figures/prediction.png)
+
+And its full training curve, with the held-out results at the end:
+
+![The full training run of the 99M model.](figures/w768-g10M-loss.png)
+
+The whole battery of the 99M model's evaluations, one panel each:
+
+![The battery of the latest model's performance: the opponent ladder, the search, compression, calibration, openings, free play, per-ply loss, and its headline numbers.](figures/w768-g10M-dashboard.png)
+
 ## 4. Sampling from the policy: enumerate the legal moves, renormalize — and the samples play at strength
 
 The duel eval first played the model's most likely legal move (greedy), then

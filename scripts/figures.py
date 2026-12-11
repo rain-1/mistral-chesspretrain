@@ -326,6 +326,184 @@ def chart_openings():
     save(figure, "openings.png")
 
 
+    print(f"\n{len(list(FIGURES.glob('*.png')))} charts in {FIGURES}/")
+
+
+W768 = "w768l14-g10M/step-156250"   # the latest model: 99M parameters, 10M games
+
+
+def _result(run, name):
+    return json.load(open(RESULTS / run / f"{name}.json"))["result"]
+
+
+def chart_w768_loss():
+    """The full training loss curve of the latest model, with its held-out results."""
+    games, loss = _curve("w768l14-g10M", smooth=500)
+    figure, axes = plt.subplots(figsize=(7, 3.8))
+    axes.plot(games, loss, color="tab:red", linewidth=1.4,
+              label="train loss (smoothed)")
+    axes.axhline(0.8110, color="tab:red", linestyle="--", linewidth=1,
+                 label="held-out loss at the end: validation 0.811")
+    axes.axhline(0.8121, color="tab:red", linestyle=":", linewidth=1,
+                 label="strong split (both players ≥2200): 0.812")
+    axes.annotate("final train loss 0.817", (games[-1], loss[-1]), xytext=(-110, 14),
+                  textcoords="offset points", fontsize=8, color="tab:red")
+    axes.set_xlabel("games seen")
+    axes.set_ylabel("cross-entropy (nats per token)")
+    axes.set_title("w768l14-g10M (99M parameters, 10M games): the full training run")
+    axes.legend(loc="upper center", bbox_to_anchor=(0.5, -0.18), fontsize=8)
+    axes.grid(True, alpha=0.3)
+    save(figure, "w768-g10M-loss.png")
+
+
+def chart_scaling_laws():
+    """The fitted data-scaling laws of both big models, extrapolated to the whole dataset."""
+    big_points = [(1, 0.9361), (5, 0.8452), (10, 0.8245)]
+    big_law, _ = _data_law(big_points)
+    # The 99M model: two measured points; its law takes the 38M one's shape (a, b), with the
+    # floor that puts it through the 10M point.
+    a, b = 0.158, 0.53
+    floor_99 = 0.8110 - a * 10 ** -b
+    span = numpy.logspace(0, math.log10(66.4), 200)
+
+    figure, axes = plt.subplots(figsize=(7, 4))
+    axes.semilogx([d for d, _ in big_points], [l for _, l in big_points], "o", color="tab:blue",
+                  label="38M model: measured (1M, 5M, 10M games)")
+    axes.semilogx(span, [big_law(d) for d in span], "--", color="tab:blue",
+                  label="38M: fitted law, L(D) = 0.778 + 0.158 · D^(-0.53)")
+    axes.semilogx([1, 10], [0.9273, 0.8110], "o", color="tab:red",
+                  label="99M model: measured (1M and 10M games)")
+    axes.semilogx(span, [floor_99 + a * d ** -b for d in span], "--", color="tab:red",
+                  label="99M: the same shape, anchored at its 10M point")
+    axes.axvline(66.4, color="gray", linestyle=":", linewidth=1)
+    axes.annotate("the whole dataset (66.4M games):\n38M → 0.795,  99M → 0.781", (66.4, 0.90),
+                  xytext=(-150, 0), textcoords="offset points", fontsize=8, color="gray")
+    axes.set_xlabel("training games (millions, log scale)")
+    axes.set_ylabel("held-out loss")
+    axes.set_title("The data-scaling laws of the two big models")
+    axes.legend(loc="upper center", bbox_to_anchor=(0.5, -0.18), fontsize=8)
+    axes.grid(True, which="both", alpha=0.3)
+    save(figure, "scaling-laws.png")
+
+
+def chart_prediction():
+    """The latest model's measured training curve against the prediction that was made."""
+    games, loss = _curve("w768l14-g10M", smooth=500)
+    predicted_games, predicted_loss = _curve("big-g10M", smooth=500)
+    figure, axes = plt.subplots(figsize=(7, 3.8))
+    axes.plot(predicted_games, predicted_loss - WIDTH_OFFSET, "--", color="tab:orange",
+              linewidth=1.4, label="the prediction: the big-g10M curve, less the width offset")
+    axes.plot(games, loss, color="tab:red", linewidth=1.4,
+              label="w768l14-g10M: measured")
+    axes.axhline(0.816, color="tab:orange", linestyle=":", linewidth=1,
+                 label="predicted held-out loss at the end: 0.816")
+    axes.axhline(0.8110, color="tab:red", linestyle=":", linewidth=1,
+                 label="measured: 0.811")
+    axes.annotate("measured 0.811\n(predicted 0.816)", (games[-1], 0.806), xytext=(-100, 10),
+                  textcoords="offset points", fontsize=8, color="tab:red")
+    axes.set_xlabel("games seen")
+    axes.set_ylabel("train loss (smoothed)")
+    axes.set_title("The 99M run against the prediction made for it, day of the launch")
+    axes.legend(loc="upper center", bbox_to_anchor=(0.5, -0.18), fontsize=8)
+    axes.grid(True, alpha=0.3)
+    save(figure, "prediction.png")
+
+
+def chart_w768_dashboard():
+    """The latest model's performance, a battery of panels."""
+    loss, legality = _result(W768, "loss"), _result(W768, "legality")
+    duels, search = _result(W768, "duels"), _result(W768, "search")
+    compression = _result(W768, "compression")
+    calibration, openings = _result(W768, "calibration"), _result(W768, "openings")
+    valid = _result(W768, "valid_uci")
+
+    figure, panels = plt.subplots(2, 4, figsize=(15, 6.4))
+
+    ladder, labels = [], ["random", "greedy", "SF l0", "SF l1", "SF l2"]
+    for opponent in ["random", "greedy", "stockfish-l0", "stockfish-l1", "stockfish-l2"]:
+        ladder.append(duels[opponent]["score"])
+    axes = panels[0][0]
+    axes.bar(labels, ladder, color=["tab:gray", "tab:gray", "tab:red", "tab:red", "tab:red"])
+    axes.set_ylabel("score / 100")
+    axes.set_title("greedy play, the opponent ladder")
+    axes.tick_params(axis="x", rotation=30)
+    axes.grid(True, axis="y", alpha=0.3)
+
+    axes = panels[0][1]
+    axes.bar(["greedy", "SF l0", "SF l1", "SF l2"],
+             [search[opponent]["score"] for opponent in ["greedy", "stockfish-l0", "stockfish-l1", "stockfish-l2"]],
+             color=["tab:gray", "tab:red", "tab:red", "tab:red"])
+    axes.set_ylabel("score / 100")
+    axes.set_title("search (depth 2, top-8 pruning)")
+    axes.tick_params(axis="x", rotation=30)
+    axes.grid(True, axis="y", alpha=0.3)
+
+    axes = panels[0][2]
+    codecs = ["model", "gzip\ntokens", "order-0", "uniform", "gzip\nUCI text"]
+    bits = [compression["model"]["bits_per_game"], compression["gzip_token_bytes"]["bits_per_game"],
+            compression["order_0"]["bits_per_game"], compression["uniform"]["bits_per_game"],
+            compression["gzip_uci_text"]["bits_per_game"]]
+    axes.bar(codecs, bits, color=["tab:red", "tab:gray", "tab:gray", "tab:gray", "tab:gray"])
+    axes.set_ylabel("bits / held-out game")
+    axes.set_title(f"compression ({compression['games']} games)")
+    axes.tick_params(axis="x", rotation=30)
+    axes.grid(True, axis="y", alpha=0.3)
+
+    axes = panels[0][3]
+    names = [label for label in calibration["by_number_of_legal_moves"]
+             if calibration["by_number_of_legal_moves"][label].get("positions")]
+    axes.plot(names, [calibration["by_number_of_legal_moves"][n]["mean_entropy_bits"] for n in names], "o-")
+    axes.set_ylabel("entropy (bits)")
+    axes.set_title("certainty by number of legal moves")
+    axes.tick_params(axis="x", rotation=45)
+    axes.grid(True, alpha=0.3)
+
+    axes = panels[1][0]
+    axes.bar(["first 10\nplies", "plies 20–40", "last 10\nplies", "whole\ngames"],
+             [openings["perplexity_opening"], openings["perplexity_middlegame"],
+              openings["perplexity_last_plies"], openings["perplexity_whole_game"]])
+    axes.set_ylabel("perplexity")
+    axes.set_title("perplexity by phase of the game")
+    axes.grid(True, axis="y", alpha=0.3)
+
+    axes = panels[1][1]
+    stops = valid["free_play"]["stop_reasons"]
+    axes.barh(list(stops.keys()), list(stops.values()), color="tab:gray")
+    axes.set_xlabel("games of 100 (free play vs a random mover)")
+    axes.set_title("how the free-play games ended")
+    axes.grid(True, axis="x", alpha=0.3)
+
+    axes = panels[1][2]
+    curve = openings["per_ply_loss_curve"]
+    axes.plot([point["ply"] for point in curve], [point["mean_loss"] for point in curve])
+    axes.set_xlabel("ply")
+    axes.set_ylabel("mean loss")
+    axes.set_title("the loss at every ply of the held-out games")
+    axes.grid(True, alpha=0.3)
+
+    axes = panels[1][3]
+    axes.axis("off")
+    stats = (
+        f"w768l14-g10M — 99,215,616 parameters, 10M games\n\n"
+        f"held-out loss          {loss['validation']['loss']:.4f}   (ppl {loss['validation']['perplexity']:.2f})\n"
+        f"strong split           {loss['strong']['loss']:.4f}   (ppl {loss['strong']['perplexity']:.2f})\n"
+        f"move agreement         {legality['agreement']:.3f}\n"
+        f"legal moves            {legality['legal']:.3f}\n"
+        f"forced: predicts       {calibration['forced']['predicted_the_only_move']:.3f}\n"
+        f"forced: entropy        {calibration['forced']['mean_entropy_bits']:.2f} bits\n"
+        f"ρ (entropy, branching) {calibration['spearman_entropy_branching']:.3f}\n"
+        f"free play legal        {valid['free_play']['legal_rate']:.3f}\n"
+        f"compression            {compression['model']['bits_per_game']:.0f} bits/game\n"
+        f"  vs gzip of the text  {compression['gzip_uci_text']['bits_per_game']:.0f} bits/game"
+    )
+    axes.text(0, 1, stats, family="monospace", fontsize=8.5, va="top")
+
+    figure.suptitle("w768l14-g10M (99M parameters, 10M games): the battery of its performance",
+                    fontsize=13, y=1.02)
+    save(figure, "w768-g10M-dashboard.png")
+
+
+
 if __name__ == "__main__":
     chart_scaling()
     chart_compression()
@@ -335,6 +513,9 @@ if __name__ == "__main__":
     chart_search()
     chart_data_scaling()
     chart_scaling_curves()
+    chart_w768_loss()
+    chart_scaling_laws()
+    chart_prediction()
+    chart_w768_dashboard()
     chart_calibration()
     chart_openings()
-    print(f"\n{len(list(FIGURES.glob('*.png')))} charts in {FIGURES}/")
