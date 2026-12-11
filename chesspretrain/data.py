@@ -98,6 +98,76 @@ def load_split(split, num_games=1_000_000, min_elo=0):
     return dataset
 
 
+# The translation of the bytes of a game: files a-h and ranks 1-8 to their numbers,
+# the separator of moves and the separator of games to two markers, and the promotion
+# letter (always q in the dataset) to nothing.
+_FILE_RANK = {ord("a") + file: file for file in range(8)}
+_CHAR_TABLE = bytearray(256)
+for char, value in _FILE_RANK.items():
+    _CHAR_TABLE[char] = value
+for rank in range(8):
+    _CHAR_TABLE[ord("1") + rank] = rank
+_CHAR_TABLE[ord(" ")] = 0xFF  # the separator of moves
+_CHAR_TABLE[ord("\n")] = 0xFE  # the separator of games
+# the promotion letter is deleted by the translate call: the move is 4 bytes then
+
+
+def _encode_games_chunk(moves_list):
+    """
+    The tokens of a list of games (strings of space-separated UCI moves), as one
+    uint8 array of shape (games, LENGTH + 1): the same rows as load_games builds
+    with encode, but computed for a whole chunk of games at once.
+
+    The moves of all the games are translated to bytes at once (a file or rank
+    byte to its number, the promotion letter dropped), which turns every move
+    into exactly four bytes; the squares are then pairs of bytes, and the rows
+    are written by scatter.
+    """
+    import numpy as np
+
+    # One string per chunk: the games joined by newlines, every game ending with one
+    text = "".join(moves + "\n" for moves in moves_list).encode()
+    byte_values = np.frombuffer(text.translate(bytes(_CHAR_TABLE), b"q"), dtype=np.uint8).astype(np.int16)
+
+    squares = byte_values[byte_values < 8]                 # the moves: four bytes per move, in order
+    squares = squares.reshape(-1, 4)
+    origins = squares[:, 1] * 8 + squares[:, 0]            # a1 = 0: the rank times 8, plus the file
+    destinations = squares[:, 3] * 8 + squares[:, 2]
+    move_tokens = np.empty(2 * len(squares), dtype=np.uint8)
+    move_tokens[0::2] = origins
+    move_tokens[1::2] = destinations
+
+    # The moves of each game: m moves are 4m square bytes and m-1 spaces, so 5m-1 bytes per game
+    newlines = np.where(byte_values == 0xFE)[0]
+    game_lengths = np.diff(newlines, prepend=-1) - 1
+    moves_per_game = (game_lengths + 1) // 5
+    assert np.all(game_lengths + 1 == 5 * moves_per_game), "a game is not made of 4-byte moves"
+
+    # The rows: the start token, the moves (127 at most, cut otherwise), the end token, the padding
+    used = np.minimum(moves_per_game, MAX_PLIES)
+    rows = np.full((len(moves_list), LENGTH + 1), PAD, dtype=np.uint8)
+    rows[:, 0] = START
+    counts = 2 * used
+    starts = np.concatenate([[0], np.cumsum(counts)[:-1]])  # the first token of each game in move_tokens
+    game_ids = np.repeat(np.arange(len(moves_list)), counts)
+    within = np.arange(counts.sum()) - np.repeat(starts, counts)
+    rows[game_ids, 1 + within] = move_tokens[np.repeat(2 * (np.cumsum(moves_per_game) - moves_per_game), counts)
+                                             + within]
+    ends = 2 * moves_per_game + 1
+    ended = moves_per_game <= MAX_PLIES
+    rows[ended, ends[ended]] = END
+    return rows
+
+
+def encode_games(moves_list, chunk_size=1_000_000):
+    """The tokens of a list of games, as one uint8 array of shape (games, LENGTH + 1). See load_games."""
+    import numpy as np
+
+    chunks = [_encode_games_chunk(moves_list[start:start + chunk_size])
+              for start in range(0, len(moves_list), chunk_size)]
+    return np.concatenate(chunks) if len(chunks) > 1 else chunks[0]
+
+
 @functools.cache  # each split is tokenized once per Python session, so that a series of runs does not do it again
 def load_games(split, num_games=1_000_000, min_elo=0):
     """
@@ -106,8 +176,4 @@ def load_games(split, num_games=1_000_000, min_elo=0):
     and predicts each next one.
     """
     games = load_split(split, num_games, min_elo)["moves"]
-    tokens = torch.full((len(games), LENGTH + 1), PAD, dtype=torch.uint8)
-    for row, moves in enumerate(games):
-        game = encode(moves)
-        tokens[row, :len(game)] = torch.tensor(game, dtype=torch.uint8)
-    return tokens
+    return torch.from_numpy(encode_games(list(games)))
