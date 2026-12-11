@@ -505,7 +505,139 @@ a spot check — the search costs ~4 s per game at depth 2, ~25 s at depth 3):
 
 ---
 
-## 6. Reproducing
+## 6. Interpretability: what the model knows
+
+The model was trained on nothing but next-move prediction — yet to predict a
+move it must implicitly track the game. We ask what a set of *linear probes*
+can read out of its residual stream: a linear probe is the weakest possible
+reader, a single linear map from the activations to a label, so whatever it
+extracts, the model must have linearly represented.
+
+The protocol, for rigor: the probes are trained and tested on held-out
+validation games only (never trained on); the probe train/test split is by
+game, so no game contributes to both; every number comes with its chance (a
+constant predictor scores a balanced accuracy of exactly 1/C); the residual
+stream is probed at every site — the embedding output and each of the 14
+layer outputs — with the sweep reported in full; the best site is chosen on
+an inner split, never the test games; every headline is the mean over three
+seeds with a shuffled-label control that must score at its chance (it
+does, everywhere: 0.334 for a three-way task, 0.671 against the 0.677
+majority for the board).
+
+**The board.** One probe, 64 per-square softmaxes over the 13 possible
+occupants, reads the whole board out of a single activation vector: 95.2% of
+squares (90.8% of the *occupied* ones) against a 67.7% majority baseline.
+The board is not given to the model — it is assembled: the site sweep climbs
+monotonically from 0.69 at the embedding (no context, barely above majority)
+to 0.95 at layer 13. Attention progressively assembles the board state, and
+plateaus at the top layers. The wrong squares are the interesting ones: a
+castled rook's implicit arrival (h8-f8 predicted empty), a quiet pawn move
+one rank off (a7 pawn read on a6). Scale sharpens the representation — and
+teaches the rules (see §6.4):
+
+| board probe | base 0.8M | big 38M | w768 99M |
+|---|---|---|---|
+| mean square accuracy | 0.808 | 0.935 | 0.952 |
+| occupied-square accuracy | 0.606 | 0.879 | 0.908 |
+
+**The result.** A three-way probe (win/loss/draw, from the point of view of
+whoever is to move) reads the eventual result at 0.425 balanced accuracy
+against a 0.333 chance — above chance but modest, and read almost entirely
+from the deepest layers. The interesting number is the split by phase:
+0.346 in the opening, 0.392 in the middlegame, 0.486 late in the game. The
+model's sense of who is winning is real and it grows as the game decides
+itself. (The MLP probe below confirms this is a genuine limit of the model,
+not of the linear readout.)
+
+**The material.** A linear ridge on the material balance reads only
+R² = 0.22 — the balance of gained and lost pieces is barely linearly
+decodable, even though the board itself is 95% decodable. The two-layer MLP
+probe tells why: R² jumps to 0.83. The model tracks material well, but in
+a nonlinear form — the count is there, the linear direction is not. Per
+piece-type counts average R² = 0.69; the binary "is the side to move
+ahead" reads at 0.71 against a 0.5 chance.
+
+**The openings.** A 100-way probe on the ECO code of the game, trained fresh
+at every ply, answers when the opening ends. At ply 2 the code is already
+0.24 readable (the first move splits e4/d4/c4/Nf3 families); the curve
+peaks at ply 10 with 0.70 (chance 0.01), and halves by ply 18. The opening,
+as a linearly readable region of the residual stream, lasts about 10-20
+plies — after that the position is a middlegame the model encodes
+differently.
+
+![The site sweep of every case study on the 99M model.](figures/interpret-sweeps.png)
+
+![The board state, read out of the residual stream for three held-out games.](figures/interpret-boards.png)
+
+![When the opening ends: the ECO probe against the ply, across model sizes.](figures/interpret-openings.png)
+
+### 6.4 The implicit moves: castling and en passant
+
+Two moves change the board without any token saying so: the castled rook
+(h1-f1 is implied by the king's e1g1) and the en passant captive (its square
+never appears in the tokens). We sampled positions after each and measured
+the board probe's error on exactly those squares, against two controls: the
+same squares in positions where the move never happened, and all other
+squares of the very same positions.
+
+On the 99M model, castling barely registers: the rook's origin square errs
+6.7% after the castling against 5.8% for never-castled rooks, the implicit
+destination 10.7% against a 6.2% floor — a real cost, but small. The
+"forgot the rook" rate (rook read as still on its origin after castling) is
+2.7%. En passant is the striking one: **zero errors** — out of 315 en
+passant positions, the captured pawn's square is read correctly every single
+time, right after the capture, when no token has ever named that square.
+The model has perfectly learned the rule. The scaling tells the story: the
+0.8M model still sees the captured pawn 42% of the time (it has not learned
+the rule at all), the 38M model errs on 1%, the 99M model never.
+
+### 6.5 The last touch: how the board is tracked
+
+A square's occupant is determined by its last touch. Bucketing the error on
+every square by the recency of that touch gives the model's tracking clock —
+and it is *not* a forgetting curve: errors peak on squares touched 0-2
+plies ago (9.5%) and fall steadily with distance (4% beyond 40 plies, 2.1%
+for never-touched squares). The model tracks distant state fine; it errs on
+the hot squares, the busy central ones where anything can stand — the
+hardest squares are hard because the position is hard, not because it is
+far away.
+
+### 6.6 The MLP probe: what is linear and what is not
+
+A two-layer MLP probe, same games, same sites, against the linear one:
+
+| | linear | two-layer MLP |
+|---|---|---|
+| board (occupied accuracy, 99M) | 0.888 | 0.817 |
+| material r2 (99M) | 0.210 | 0.831 |
+| result (balanced accuracy, 99M) | 0.434 | 0.424 |
+
+The board is genuinely linearly stored (the MLP does worse — the linear
+readout is the right one); the material is genuinely nonlinear (a 4× richer
+readout); and the result barely improves at all — the model's weak sense of
+the game's winner is a fact about the model, not about our probes.
+
+### 6.7 Where the heads look
+
+Our tokens *are* squares, so a previous token equal to the current one is
+exactly a previous move that touched that square — and the most recent such
+token is the last touch, the event that determines the occupant. Measuring
+each head's attention mass on the last touch of the query square (against
+the mass on the immediately preceding token, its recency baseline) finds
+genuine square-tracking heads: layer 7 head 6 puts 5.6% of its mass on the
+last touch of the destination square — 11× its recency baseline — and a
+handful of others (layer 4 head 17: 3.5%) do the same for origins. The
+distance profile of each layer peaks 1-2 tokens back but keeps a long tail:
+the mean attended distance is 12-16 tokens, so the heads do look deep into
+the game, which the recency result above says they can afford.
+
+![The implicit moves and the last-touch recency.](figures/interpret-implicit.png)
+
+![The linear probe against the two-layer MLP.](figures/interpret-mlp.png)
+
+![The attention: same-square tracking heads and the distance profile.](figures/interpret-attention.png)
+
+## 7. Reproducing
 
 ```bash
 # on goblin (~/mistral-chesspretrain, venv in .venv, Stockfish at ~/bin/stockfish)
@@ -522,13 +654,19 @@ a spot check — the search costs ~4 s per game at depth 2, ~25 s at depth 3):
 .venv/bin/python -m chesspretrain.runner checkpoints/big/step-15625.pt --evals search \
     --search-depth 2 --search-games 50 --tag s2                                   # the model-guided search
 .venv/bin/python -u scripts/progression.py checkpoints/base 2000
+
+# the interpretability studies (§6): the probes, then the implicit moves and the MLP,
+# then the attention — each writes results/interpret/<name>.json
+.venv/bin/python scripts/probes.py checkpoints/w768l14-g10M/step-156250.pt --out results/interpret/w768l14-g10M.json
+.venv/bin/python scripts/probes2.py checkpoints/w768l14-g10M/step-156250.pt --out results/interpret/w768l14-g10M-implicit.json
+.venv/bin/python scripts/attention.py checkpoints/w768l14-g10M/step-156250.pt --out results/interpret/w768l14-g10M-attention.json
 ```
 
 Results are written to `results/<run>/<step>/<eval>.json` (skipped when they
 exist; `--force` reruns; `--tag` keeps the variants of one checkpoint apart)
 with a `summary.json` per checkpoint.
 
-## 7. Limitations and next steps
+## 8. Limitations and next steps
 
 - **Data is the lever.** The width sweep is done and saturating; the obvious
   next run retrains the 38M–99M models on 10M+ games (more parquet files) to

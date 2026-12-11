@@ -504,6 +504,211 @@ def chart_w768_dashboard():
 
 
 
+
+# --------------------------------------------------------------------------- interpretability
+
+INTERPRET_RUNS = [("w768l14-g10M", "99M"), ("big-g10M", "38M"), ("base", "0.8M")]
+INTERPRET_COLORS = {"w768l14-g10M": "tab:red", "big-g10M": "tab:blue", "base": "tab:gray"}
+
+
+def _interpret(run, suffix=""):
+    return json.load(open(RESULTS / "interpret" / f"{run}{suffix}.json"))
+
+
+def chart_interpret_sweeps():
+    """The site sweep of every case study: where in the depth of the model each fact is written."""
+    data = _interpret("w768l14-g10M")
+    figure, panels = plt.subplots(2, 2, figsize=(9, 6))
+    sites = list(range(0, 1 + data["layers"]))
+    studies = [("result", "the result of the game (balanced accuracy)",
+                lambda site: data["result"]["sweep"][str(site)], 1 / 3, sites),
+               ("material", "the material balance (r2)",
+                lambda site: data["material"]["sweep"][str(site)], 0.0, sites),
+               ("board", "the board (mean square accuracy)",
+                lambda site: data["board"]["sweep"][str(site)]["mean accuracy"],
+                data["board"]["majority baseline"], sites),
+               ("openings", "the opening, at ply 10 (balanced accuracy)",
+                lambda site: data["openings"]["sweep at ply 10"][str(site)]["balanced accuracy"],
+                data["openings"]["chance"], sites)]
+    for axes, (name, title, values, chance, sites) in zip(panels.flat, studies):
+        axes.plot(sites, [values(site) for site in sites], "o-", color="tab:red", label="the probe")
+        axes.axhline(chance, color="gray", linestyle=":", linewidth=1, label="the chance / the majority baseline")
+        axes.set_xlabel("site (0 = the embedding, 1-14 = the layers)")
+        axes.set_title(title, fontsize=10)
+        axes.grid(True, alpha=0.3)
+    panels[0][0].set_ylabel("balanced accuracy")
+    panels[0][1].set_ylabel("r2")
+    panels[1][0].set_ylabel("accuracy")
+    panels[1][1].set_ylabel("balanced accuracy")
+    figure.suptitle("Where each fact is written: the linear probe at every site of the 99M model", y=1.0)
+    handles, labels = panels[0][0].get_legend_handles_labels()
+    figure.legend(handles, labels, loc="lower center", ncol=2, frameon=False)
+    figure.tight_layout(rect=(0, 0.05, 1, 1))
+    save(figure, "interpret-sweeps.png")
+
+
+PIECE_LETTERS = {1: "P", 2: "N", 3: "B", 4: "R", 5: "Q", 6: "K",
+                 7: "p", 8: "n", 9: "b", 10: "r", 11: "q", 12: "k"}
+
+
+def _draw_board(axes, codes, title):
+    """One 8x8 board from the 64 occupancy codes (a1 = 0, as in python-chess)."""
+    from matplotlib.patches import Rectangle
+    axes.set_xlim(0, 8)
+    axes.set_ylim(0, 8)
+    axes.axis("off")
+    for square in range(64):
+        file, rank = square % 8, square // 8
+        axes.add_patch(Rectangle((file, 7 - rank), 1, 1, linewidth=0,
+                                 color="#efefef" if (file + rank) % 2 == 0 else "#9f9f9f"))
+    for example in range(64):
+        file, rank = example % 8, example // 8
+        if codes[example]:
+            axes.text(file + 0.5, 7 - rank + 0.52, PIECE_LETTERS[codes[example]], ha="center", va="center",
+                      fontsize=13, color="white" if codes[example] < 7 else "black",
+                      fontweight="bold" if codes[example] < 7 else "normal")
+    axes.set_title(title, fontsize=9)
+
+
+def chart_interpret_boards():
+    """The board read out of the residual stream: three held-out games, the truth against the probe."""
+    data = _interpret("w768l14-g10M")
+    examples = data["board"]["example boards"]
+    figure, panels = plt.subplots(len(examples), 2, figsize=(4.6, 2.3 * len(examples)))
+    for row, example in enumerate(examples):
+        truth = example["true"]
+        predicted = example["predicted"]
+        wrong = [square for square in range(64) if truth[square] != predicted[square]]
+        _draw_board(panels[row][0], truth, f"game {example['game']}, ply {example['ply']}: the truth")
+        board_codes = list(predicted)
+        _draw_board(panels[row][1], board_codes,
+                    f"the linear probe: {64 - len(wrong)}/64 squares right" + (f" (wrong: {' '.join(PIECE_LETTERS_SQUARE_NAME(square) for square in wrong)})" if wrong else ""))
+    figure.suptitle("The board state, extracted by one linear map from the 99M model's residual stream", y=1.01)
+    figure.tight_layout()
+    save(figure, "interpret-boards.png")
+
+
+def PIECE_LETTERS_SQUARE_NAME(square):
+    return "abcdefgh"[square % 8] + str(square // 8 + 1)
+
+
+def chart_interpret_openings():
+    """The accuracy of the opening probe against the ply: when does the opening end?"""
+    figure, axes = plt.subplots(figsize=(7, 3.8))
+    for run, label in INTERPRET_RUNS:
+        data = _interpret(run)
+        curve = data["openings"]["accuracy against ply"]
+        axes.plot([point["ply"] for point in curve], [point["balanced accuracy"] for point in curve],
+                  "o-", color=INTERPRET_COLORS[run], label=f"{label} parameters")
+    axes.axhline(_interpret("w768l14-g10M")["openings"]["chance"], color="gray", linestyle=":",
+                 linewidth=1, label="chance (1/100)")
+    axes.annotate("the opening ends\naround here", (16, 0.42), xytext=(30, 0.5), fontsize=8, color="gray",
+                  arrowprops=dict(arrowstyle="->", color="gray"))
+    axes.set_xlabel("ply (both sides counted; a probe is trained fresh at every ply)")
+    axes.set_ylabel("balanced accuracy on the 100 most common ECO codes")
+    axes.set_title("When does the opening end: how long the ECO code stays readable in the residual stream")
+    axes.legend(loc="upper center", bbox_to_anchor=(0.5, -0.18), fontsize=8)
+    axes.grid(True, alpha=0.3)
+    save(figure, "interpret-openings.png")
+
+
+def chart_interpret_implicit():
+    """The implicit moves and the last touch: where the board probe errs."""
+    flagship = _interpret("w768l14-g10M", "-implicit")
+    figure, panels = plt.subplots(1, 2, figsize=(11, 3.8))
+
+    # left: the error rate by the recency of the last touch, the flagship model
+    axes = panels[0]
+    recency = flagship["last touch recency"]["linear"]
+    order = ["0-2", "3-5", "6-10", "11-20", "21-40", "41+", "never touched"]
+    axes.plot(range(len(order)), [recency[bucket]["error rate"] for bucket in order], "o-", color="tab:red")
+    axes.set_xticks(range(len(order)), order)
+    axes.set_ylabel("error rate (the linear probe)")
+    axes.set_xlabel("plies since the square was last touched")
+    axes.set_title("the error by last-touch recency (99M):\nthe hot, just-touched squares are the hard ones", fontsize=10)
+    axes.grid(True, alpha=0.3)
+
+    # right: the implicit squares, against their controls, across the model sizes
+    axes = panels[1]
+    labels = ["rook origin\nafter castling", "same squares,\nnever castled", "rook destination\nafter castling",
+              "the king's square\n(explicit move)", "captured pawn\nright after e.p.", "other squares of\nthe same positions"]
+    width = 0.25
+    for index, (run, label) in enumerate(INTERPRET_RUNS):
+        data = _interpret(run, "-implicit")["implicit moves"]["linear"]
+        castling, en_passant = data["castling"], data["en passant"]
+        values = [castling["rook origin (implicit vacating)"]["after castling"],
+                  castling["rook origin (implicit vacating)"]["same squares, never castled"],
+                  castling["rook destination (implicit filling)"]["after castling"],
+                  castling["king destination (explicit move)"],
+                  en_passant["captured pawn square (implicit vacating)"]["right after"],
+                  en_passant["other squares of the same positions"]]
+        axes.bar([position + index * width for position in range(len(labels))], values, width,
+                 color=INTERPRET_COLORS[run], label=f"{label} parameters")
+    axes.set_xticks([position + width for position in range(len(labels))], labels, fontsize=7)
+    axes.set_ylabel("error rate (the linear probe)")
+    axes.set_title("the squares the tokens never mention, against their controls", fontsize=10)
+    axes.legend(loc="upper center", bbox_to_anchor=(0.5, -0.35), fontsize=8, ncol=3)
+    axes.grid(True, axis="y", alpha=0.3)
+    figure.tight_layout()
+    save(figure, "interpret-implicit.png")
+
+
+def chart_interpret_mlp():
+    """The two-layer MLP probe against the linear one, across the model sizes."""
+    figure, panels = plt.subplots(1, 3, figsize=(11, 3.4))
+    studies = [("board", "occupied accuracy", lambda d, probe: d[probe]["occupied accuracy"], None),
+               ("material", "material r2", lambda d, probe: d["material"][f"{'mlp' if probe == 'mlp' else 'linear'} r2"], 0.0),
+               ("result", "balanced accuracy", lambda d, probe: d["result"][f"{'mlp' if probe == 'mlp' else 'linear'} balanced accuracy"], 1 / 3)]
+    for axes, (name, title, values, chance) in zip(panels, studies):
+        width = 0.35
+        for index, (run, label) in enumerate(INTERPRET_RUNS):
+            data = _interpret(run, "-implicit")
+            axes.bar([index - width / 2], [values(data, "linear")], width, color="tab:orange", label="linear" if index == 0 else None)
+            axes.bar([index + width / 2], [values(data, "mlp")], width, color="tab:purple", label="two-layer MLP" if index == 0 else None)
+        if chance is not None:
+            axes.axhline(chance, color="gray", linestyle=":", linewidth=1)
+        axes.set_xticks(range(len(INTERPRET_RUNS)), [label for _, label in INTERPRET_RUNS])
+        axes.set_title(f"{name}: {title}", fontsize=10)
+        axes.grid(True, axis="y", alpha=0.3)
+    handles, labels_ = panels[0].get_legend_handles_labels()
+    figure.legend(handles, labels_, loc="lower center", ncol=2, frameon=False)
+    figure.suptitle("How much is in the residual stream but not linearly readable", y=1.02)
+    figure.tight_layout(rect=(0, 0.08, 1, 1))
+    save(figure, "interpret-mlp.png")
+
+
+def chart_interpret_attention():
+    """The attention: the heads that look at the last touch of the query square."""
+    data = _interpret("w768l14-g10M", "-attention")
+    figure, panels = plt.subplots(1, 2, figsize=(11, 4.2),
+                                  gridspec_kw={"width_ratios": [1, 1.4]})
+
+    # left: the same-square mass of every head, destination queries
+    last = numpy.array(data["destination queries"]["same_last"])
+    recency = numpy.array(data["destination queries"]["recency"])
+    image = panels[0].imshow(last - recency, aspect="auto", cmap="Reds")
+    panels[0].set_xlabel("head")
+    panels[0].set_ylabel("layer")
+    panels[0].set_title("the last-touch mass above the recency baseline\n(destination queries, per head)", fontsize=9)
+    figure.colorbar(image, ax=panels[0], shrink=0.8)
+
+    # right: the mass by relative distance, a few layers
+    axes = panels[1]
+    distance = numpy.array(data["mass by distance (mean over heads, first 40)"])
+    for layer in (0, 3, 6, 9, 12, 13):
+        axes.plot(range(1, 41), distance[layer], label=f"layer {layer}")
+    axes.set_xlabel("tokens back from the query")
+    axes.set_ylabel("mean attention mass")
+    axes.set_title("how far back each layer looks", fontsize=9)
+    axes.set_yscale("log")
+    axes.legend(loc="upper center", bbox_to_anchor=(0.5, -0.18), fontsize=8, ncol=6)
+    axes.grid(True, alpha=0.3, which="both")
+    figure.suptitle("Where the heads look: same-square tracking and the distance profile (99M model)", y=1.02)
+    figure.tight_layout()
+    save(figure, "interpret-attention.png")
+
+
+
 if __name__ == "__main__":
     chart_scaling()
     chart_compression()
@@ -517,5 +722,13 @@ if __name__ == "__main__":
     chart_scaling_laws()
     chart_prediction()
     chart_w768_dashboard()
+    chart_interpret_sweeps()
+    chart_interpret_boards()
+    chart_interpret_openings()
+    chart_interpret_implicit()
+    chart_interpret_mlp()
+    chart_interpret_attention()
     chart_calibration()
     chart_openings()
+
+
