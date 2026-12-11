@@ -11,22 +11,24 @@ numbers come from the JSON results under `results/<run>/<step>/`, produced by
 
 **Headline results**
 
-| | small | base | w256l8 | big | w768l14 |
-|---|---|---|---|---|---|
-| Parameters | 205,248 | 804,224 | 6,326,016 | 37,824,000 | 99,215,616 |
-| Training games | 262,144 | 262,144 | 1,000,000 | 1,000,000 | 1,000,000 |
-| Held-out loss | 1.736 | 1.461 | 1.034 | 0.936 | **0.927** |
-| Legal moves (greedy) | 75.1% | 83.8% | 96.6% | 98.4% | **98.5%** |
-| Score vs Stockfish level 0 / 1 / 2 | 0 / 0 / 0 | 0.5 / 1 / 0 | 4.5 / 3.5 / 3 | **13.5 / 9 / 6** | 12 / 9 / 5 |
-| Compressed size of a held-out game | 351 bits | 296 bits | 210 bits | 191 bits | **189 bits** |
-| Predicts the move in forced positions | 27% | 37% | 73% | 81% | **82%** |
+| | small | base | w256l8 | big | w768l14 | big-g10M | w768l14-g10M |
+|---|---|---|---|---|---|---|---|
+| Parameters | 205,248 | 804,224 | 6,326,016 | 37,824,000 | 99,215,616 | 37,824,000 | **99,215,616** |
+| Training games | 262,144 | 262,144 | 1,000,000 | 1,000,000 | 1,000,000 | 10,000,000 | **10,000,000** |
+| Held-out loss | 1.736 | 1.461 | 1.034 | 0.936 | 0.927 | 0.824 | **0.811** |
+| Legal moves (greedy) | 75.1% | 83.8% | 96.6% | 98.4% | 98.5% | 99.5% | **99.6%** |
+| Score vs Stockfish level 0 / 1 / 2 | 0 / 0 / 0 | 0.5 / 1 / 0 | 4.5 / 3.5 / 3 | 13.5 / 9 / 6 | 12 / 9 / 5 | 42.5 / 23 / 21.5 | **47.5 / 33.5 / 22** |
+| Compressed size of a held-out game | 351 bits | 296 bits | 210 bits | 191 bits | 189 bits | 169 bits | **166 bits** |
+| Predicts the move in forced positions | 27% | 37% | 73% | 81% | 82% | 91% | **92%** |
 
 Two findings stand out. First, **legality saturates early and strength grows
 with scale**: every model produces well-formed UCI and (by 6M parameters)
 96%+ legal moves, but only the models above ~6M parameters win games against a
-Stockfish at its lowest levels. Second, **at 1M training games the width sweep
-hits the data ceiling**: going from 37.8M to 99.2M parameters improves the
-held-out loss by only 0.009 — the next lever is data, not parameters.
+Stockfish at its lowest levels. Second, **data is the lever**: at 1M games
+the width sweep hit a data ceiling (38M → 99M parameters bought 0.009 nats);
+at 10M games the same models improve by 0.112 and 0.116 nats respectively,
+and the 99M model pulls ahead of the 38M one — capacity pays once the data
+is abundant.
 
 ---
 
@@ -65,6 +67,9 @@ optimizer (`--mup`).
 | w256l8 | 256 × 8 | 6,326,016 | 1,000,000 | 6 min | 1.0339 |
 | big | 512 × 12 | 37,824,000 | 1,000,000 | 21 min | 0.9361 |
 | w768l14 | 768 × 14 | 99,215,616 | 1,000,000 | 49 min | 0.9273 |
+| big-g5M | 512 × 12 | 37,824,000 | 5,000,000 | 1h45m | 0.8452 |
+| big-g10M | 512 × 12 | 37,824,000 | 10,000,000 | 3h30m | 0.8245 |
+| w768l14-g10M | 768 × 14 | 99,215,616 | 10,000,000 | 7h45m | **0.8110** |
 | big-nomup | 512 × 12 | 37,824,000 | 1,000,000 | 24 min | 2.1489 (failed) |
 
 **The μP lesson.** The first attempt at the big model — width 512 at the base
@@ -88,8 +93,8 @@ unless stated otherwise; the Stockfish ladder of §2.4 explores both.
 
 ### 2.1 Pretraining loss (and the strong split)
 
-| | small | base | w256l8 | big | w768l14 |
-|---|---|---|---|---|---|
+| | small | base | w256l8 | big | w768l14 | big-g10M | w768l14-g10M |
+|---|---|---|---|---|---|---|---|
 | Loss, validation | 1.736 (ppl 5.67) | 1.461 (ppl 4.31) | 1.034 (ppl 2.81) | 0.936 (ppl 2.55) | 0.927 (ppl 2.53) |
 | Loss, strong (both ≥2200) | 1.802 (ppl 6.06) | 1.516 (ppl 4.56) | 1.061 (ppl 2.89) | 0.956 (ppl 2.60) | 0.946 (ppl 2.58) |
 
@@ -104,8 +109,8 @@ less "dataset-typical" moves.
 Before every move of the held-out games, the model predicts greedily: most
 likely origin square, then most likely destination given that origin.
 
-| | small | base | w256l8 | big | w768l14 |
-|---|---|---|---|---|---|
+| | small | base | w256l8 | big | w768l14 | big-g10M | w768l14-g10M |
+|---|---|---|---|---|---|---|---|
 | Predicted move is legal | 75.1% | 83.8% | 96.6% | 98.4% | **98.5%** |
 | Predicted move = move played | 20.9% | 25.8% | 38.0% | 42.2% | **42.5%** |
 
@@ -120,8 +125,8 @@ greedy output — **every model produces 100% well-formed UCI moves** (a move is
 two square tokens; emitting an end or padding token would break the notation,
 and essentially never happens). The question then becomes legality:
 
-| | small | base | w256l8 | big | w768l14 |
-|---|---|---|---|---|---|
+| | small | base | w256l8 | big | w768l14 | big-g10M | w768l14-g10M |
+|---|---|---|---|---|---|---|---|
 | Free moves that are legal | 92.3% | 93.6% | 98.2% | **99.2%** | 98.7% |
 | Games ended by an illegal move | 100/100 | 97/100 | 49/100 | 24/100 | 35/100 |
 | Games ended by the rules of chess | 0 | 3 | 48 | 76 | 65 |
@@ -217,8 +222,8 @@ Branching buckets (big model):
 
 Across the sweep:
 
-| | small | base | w256l8 | big | w768l14 |
-|---|---|---|---|---|---|
+| | small | base | w256l8 | big | w768l14 | big-g10M | w768l14-g10M |
+|---|---|---|---|---|---|---|---|
 | Spearman ρ (entropy ↔ branching) | 0.135 | 0.221 | 0.302 | 0.309 | 0.307 |
 | Forced positions: entropy | 2.70 bits | 2.16 bits | 1.23 bits | 0.95 bits | **0.92 bits** |
 | Forced positions: predicts the only legal move | 26.6% | 36.7% | 72.8% | 81.2% | **82.5%** |
@@ -236,8 +241,8 @@ in open positions.
 Perplexity by phase of the held-out games (first 10 plies vs plies 20–40 vs the
 last 10 plies before the end token):
 
-| | small | base | w256l8 | big | w768l14 |
-|---|---|---|---|---|---|
+| | small | base | w256l8 | big | w768l14 | big-g10M | w768l14-g10M |
+|---|---|---|---|---|---|---|---|
 | Openings (first 10 plies) | 2.44 | 2.32 | 2.20 | 2.18 | 2.18 |
 | Middlegame (plies 20–40) | 5.68 | 4.22 | 2.81 | 2.57 | 2.54 |
 | Last 10 plies | 8.13 | 5.69 | 3.11 | 2.68 | 2.65 |
@@ -317,7 +322,7 @@ but disappears (strong players' games become as predictable as everyone's):
 | Forced positions: predicts the move | 81.2% | 88.9% | **91.1%** |
 | Openings ppl (first 10 plies / middlegame) | 2.18 / 2.57 | 2.16 / 2.35 | **2.16 / 2.30** |
 
-![Data scaling of the 38M model: loss, playing strength, compression.](figures/data-scaling.png)
+![Data scaling of the 38M model (blue), with the 99M model at 1M and 10M games (red): loss, playing strength, compression.](figures/data-scaling.png)
 
 Readings:
 
@@ -334,25 +339,48 @@ Readings:
   10M games, and 15% of the dataset has been consumed. The strong-split gap
   fell from 0.019 to 0.004 nats: with five times more data, the games of
   strong players stop being a special case.
-- The 99M model retrained on 10M games is in flight at the time of writing;
-  the question it answers is whether capacity earns its keep once data is
-  abundant — the number to beat is 0.824.
 
-**The fitted law, and the prediction.** The three data points of the 38M model
-fit a clean power law, L(D) = c + a·D^−b with D the training games in
-millions:
+### 3.3 The 99M model pays its keep once the data is abundant
+
+The 99M model, retrained on the same 10M games, ended at a held-out loss of
+**0.8110** — against the 38M model's 0.8245. The capacity advantage over the
+38M model, −0.009 at 1M games, grew to **−0.0135 at 10M games**: once the data
+ceiling broke, the parameters started earning again.
+
+| | big-g10M (38M) | w768l14-g10M (99M) |
+|---|---|---|
+| Held-out loss (validation / strong) | 0.8245 / 0.8286 | **0.8110 / 0.8121** |
+| Move agreement | 47.6% | **48.3%** |
+| vs Stockfish level 0 | 42.5 (36W) | **47.5 (41W)** |
+| vs Stockfish level 1 / 2 | 23.0 / 21.5 | **33.5 / 22.0** |
+| Search (depth 2) vs SF level 0 | 15.5 | **18.0** |
+| Compression (bits/game) | 169 | **166** |
+| Forced positions: predicts the move | 91.1% | **91.8%** |
+| Openings ppl (first 10 plies / middlegame) | 2.16 / 2.30 | **2.15 / 2.27** |
+
+The prediction that was made for this run — the fitted law of the 38M model,
+shifted by the width advantage measured at 1M games — called **0.816**; the
+run measured **0.811**, and its training curve tracked the dashed prediction
+line within a few thousandths for the whole run. The width advantage is
+itself growing with data, so the 99M model is still on the productive side of
+both curves. The extrapolations now read: the whole 66M-game dataset should
+take the 38M model to ≈ 0.795 and the 99M model lower still — the next rung
+is more games, not more parameters.
+
+**The fitted law.** The three data points of the 38M model fit a clean power
+law, L(D) = c + a·D^−b with D the training games in millions:
 
     L(D) = 0.778 + 0.158 · D^(−0.53)
 
 It passes through all three measured points, and extrapolates to 0.810 at
 20M games and 0.795 at the whole 66M-game dataset — the curve is far from
-flat. The prediction for the in-flight 99M run is the same law shifted by the
-width advantage measured at 1M games (0.9273 against 0.9361, −0.009): a
-final held-out loss of **≈ 0.816**, against big-g10M's 0.824. The training
-curves of every run, the in-flight run's measured losses, and that
-prediction (dashed: the big-g10M curve less the width offset):
+flat. The prediction for the 99M run was this law shifted by the width
+advantage measured at 1M games (0.9273 against 0.9361, −0.009): a final
+held-out loss of ≈ 0.816 — the measured 0.811 beat it, because the width
+advantage grows with data. The loss curves of every run, that prediction,
+and the measured curve of the 99M run:
 
-![The loss curves of the runs, and the prediction for the in-flight 99M run — linear and log-log.](figures/scaling-curves.png)
+![The loss curves of the runs, the prediction that was made for the 99M run, and its measured curve — linear and log-log.](figures/scaling-curves.png)
 
 ## 4. Sampling from the policy: enumerate the legal moves, renormalize — and the samples play at strength
 

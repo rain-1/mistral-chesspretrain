@@ -166,8 +166,8 @@ def chart_data_scaling():
     loss_axes.semilogx(games, [e["strong"]["loss"] for e in losses], "s--", label="strong (both ≥2200)")
     loss_axes.semilogx(span, [law(d) for d in span], ":", color="tab:blue",
                        label="power law fitted to the three points")
-    loss_axes.plot(10, law(10) - WIDTH_OFFSET, "*", color="tab:red", markersize=14,
-                   label="predicted: w768l14 on 10M games")
+    loss_axes.plot([1, 10], [0.9273, 0.8110], "o-", color="tab:red",
+                   label="w768l14 (99M): the 1M and 10M game runs")
     loss_axes.set_ylabel("held-out loss")
     loss_axes.set_title("The loss against the games of training")
     loss_axes.legend(loc="upper center", bbox_to_anchor=(0.5, -0.18), fontsize=7)
@@ -204,9 +204,9 @@ def _curve(name, smooth=200):
     return games, loss
 
 
-# The 99M run on 10M games: its printed progress while it trains (games seen, train loss)
-W768_G10M_IN_FLIGHT = [(1_000_000, 1.243), (2_000_000, 1.112)]
-WIDTH_OFFSET = 0.0088  # the 99M model's advantage over the 38M one, measured at 1M games (0.9273 vs 0.9361)
+# The 99M model's advantage over the 38M one, measured at 1M games (0.9273 vs 0.9361):
+# the basis of the prediction that was made for the 99M run on 10M games
+WIDTH_OFFSET = 0.0088
 
 
 def chart_scaling_curves():
@@ -226,16 +226,15 @@ def chart_scaling_curves():
     for axes in (linear, loglog):
         axes.plot(games5, loss5, linewidth=1.2, color="tab:cyan", alpha=0.8, label="big-g5M (38M, 5M)")
 
-    # The in-flight 99M run: the losses printed so far, and the prediction for the rest
-    in_flight = numpy.array(W768_G10M_IN_FLIGHT, dtype=float)
+    # The 99M run on 10M games: its measured curve, and the prediction that was made for it
+    games99, loss99 = _curve("w768l14-g10M")
     for axes in (linear, loglog):
-        axes.plot(in_flight[:, 0], in_flight[:, 1], "o", color="tab:red", markersize=5,
-                  label="w768l14-g10M (99M, measured so far)")
-        axes.plot(games, loss - WIDTH_OFFSET, "--", color="tab:red", linewidth=1.4,
-                  label="prediction: the big-g10M curve, less the width offset")
-        axes.axhline(0.8245 - WIDTH_OFFSET, color="tab:red", linestyle=":", linewidth=1)
-    linear.annotate(f"predicted final: {0.8245 - WIDTH_OFFSET:.3f}", (2_500_000, 0.8157),
-                    textcoords="offset points", xytext=(0, -14), fontsize=8, color="tab:red")
+        axes.plot(games99, loss99, color="tab:red", linewidth=1.4,
+                  label="w768l14-g10M (99M, 10M games, measured)")
+        axes.plot(games, loss - WIDTH_OFFSET, "--", color="tab:red", linewidth=1.2, alpha=0.7,
+                  label="the prediction that was made: the big-g10M curve, less the width offset")
+    linear.annotate("predicted 0.816 — measured 0.811", (2_200_000, 0.795),
+                    textcoords="offset points", xytext=(0, -12), fontsize=8, color="tab:red")
 
     linear.set_xlabel("games seen")
     linear.set_ylabel("train loss")
