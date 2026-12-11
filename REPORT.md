@@ -637,6 +637,81 @@ the game, which the recency result above says they can afford.
 
 ![The attention: same-square tracking heads and the distance profile.](figures/interpret-attention.png)
 
+### 6.8 Do misread boards cause illegal moves?
+
+The model's *raw* greedy move (the most likely origin token, then the most
+likely destination given it, with no legality restriction) is examined at
+20,000 held-out positions, with the board probe's read of the origin and
+destination squares recorded alongside. The raw origin is a square holding
+a movable piece of the side to move **99.90%** of the time — the model
+essentially always points at a real piece. Its errors are in the
+destination: given a legal origin, the raw destination is legal only **65.2%**
+of the time. The legal-move restriction of §4 (renormalizing over the legal
+moves) is what makes play 99.6% legal, and it does nearly all of its work
+at the destination step.
+
+Does a misread board cause the illegal moves? The destination square is
+misread at 7.0% when the raw destination is legal and 3.2% when it is not —
+misreadings do *not* explain illegal destinations. The model knows where
+the pieces stand; when it errs, it errs in wanting to move a real piece to
+a square that piece cannot reach. The raw origin is illegal too rarely
+(4 of 4,000 test positions, misread 2 of those 4) to settle the origin
+side of the question, but the picture is consistent: the board state is
+not the bottleneck of legality — the move geometry is.
+
+![The raw move against the board probe.](figures/interpret-behavior.png)
+
+### 6.9 Position, not path
+
+Two different move orders can reach the same position — a transposition.
+A state-tracking model holds the same representation for both; a
+path-tracking one remembers its history. We hash every ply of 30,000
+held-out games (1.79M positions), find 4,000 transposition pairs — the
+same position, reached by different moves, at the same ply — and compare
+their residual streams against 4,000 controls: different positions from
+different games at the same ply.
+
+The model is a state tracker. The cosine similarity of a transposition
+pair climbs monotonically through the depth, 0.63 at the embedding to
+**0.97 at the last layer**, while controls never exceed 0.37 and *fall*
+after layer 8: the model writes the position and discards the path.
+Behaviorally the transposition barely matters: the KL divergence between
+the two next-move distributions is **0.05 nats** (median 0.02) against
+8.7 for controls, and the greedy move agrees in 86% of pairs against 3%
+of controls. The board probe reads identical boards from both members in
+75% of the test pairs — the residual differences that remain carry
+neither the position nor, apparently, the moves.
+
+![Transpositions: the residual stream converges on the position.](figures/interpret-transpositions.png)
+
+### 6.10 When the world model appears
+
+The same probe battery, run on every checkpoint of the 99M run, on fixed
+positions (12,000 uniform, 383 en passant, held-out):
+
+- **The board forms early.** At random initialization the probe already
+  reads 0.814 — not tracking, a prior: the probe learns the ply-conditional
+  *typical* board (at ply 10 the pieces mostly stand at home). Real
+  tracking lifts it to 0.893 by step 1,024 (65k games) and 0.918 by step
+  8,192 (0.5M games); the remaining 95% of training adds just 1.6 points.
+  The linear board representation is essentially a feature of the first
+  million games.
+- **The material turns nonlinear.** Its linear R² *rises and then falls*:
+  0.03 at initialization, 0.30 at step 4,096, 0.13 late in training. As
+  the model trains, the material balance becomes *less* linearly readable —
+  consistent with §6.6: the count is stored, but in an increasingly
+  abstract, nonlinear form.
+- **The en passant rule is a phase transition.** At initialization the
+  prior reads the captured pawn's square as empty (5% ghosts). By step
+  1,024 the model has learned pawn structure — and the ghost rate jumps to
+  40%, peaking at 56%: it now *expects* the pawn the rule removes. Then
+  the rule arrives: 33% at step 16,384, 8.6% at step 32,768 (2.1M games),
+  0.5% at step 131,072, and zero at the end. The model first learns where
+  pawns live, then unlearns the one case where the tokens disagree with
+  the board.
+
+![The world model over training.](figures/interpret-emergence.png)
+
 ## 7. Reproducing
 
 ```bash
@@ -660,6 +735,9 @@ the game, which the recency result above says they can afford.
 .venv/bin/python scripts/probes.py checkpoints/w768l14-g10M/step-156250.pt --out results/interpret/w768l14-g10M.json
 .venv/bin/python scripts/probes2.py checkpoints/w768l14-g10M/step-156250.pt --out results/interpret/w768l14-g10M-implicit.json
 .venv/bin/python scripts/attention.py checkpoints/w768l14-g10M/step-156250.pt --out results/interpret/w768l14-g10M-attention.json
+.venv/bin/python scripts/behavior.py checkpoints/w768l14-g10M/step-156250.pt --out results/interpret/w768l14-g10M-behavior.json
+.venv/bin/python scripts/transpositions.py checkpoints/w768l14-g10M/step-156250.pt --out results/interpret/w768l14-g10M-transpositions.json
+.venv/bin/python scripts/emergence.py checkpoints/w768l14-g10M --out results/interpret/emergence-w768l14-g10M.json
 ```
 
 Results are written to `results/<run>/<step>/<eval>.json` (skipped when they

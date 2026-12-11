@@ -709,6 +709,125 @@ def chart_interpret_attention():
 
 
 
+def chart_interpret_behavior():
+    """The raw move against the board probe: where legality fails, and whether misreads explain it."""
+    data = _interpret("w768l14-g10M", "-behavior")
+    r = data["raw move"]
+    figure, panels = plt.subplots(1, 2, figsize=(11, 3.6))
+
+    axes = panels[0]
+    stages = ["the raw origin\n(pointed at a movable piece)", "the raw destination,\ngiven a legal origin", "play restricted to\nthe legal moves (§4)"]
+    values = [r["origin legality"], r["destination legality, given a legal origin"], 0.996]
+    axes.bar(range(3), values, color=["tab:red", "tab:red", "tab:gray"])
+    axes.set_xticks(range(3), stages, fontsize=8)
+    axes.set_ylim(0, 1.09)
+    axes.set_ylabel("fraction legal")
+    for index, value in enumerate(values):
+        axes.text(index, value + 0.02, f"{value:.1%}", ha="center", fontsize=9)
+    axes.set_title("where the raw move of the 99M model is illegal", fontsize=10)
+    axes.grid(True, axis="y", alpha=0.3)
+
+    axes = panels[1]
+    labels = ["origin square,\ngiven a legal origin", "origin square,\ngiven an illegal origin",
+              "destination square,\ngiven a legal destination", "destination square,\ngiven an illegal destination"]
+    values = [r["origin square misread, given legal"], r["origin square misread, given illegal"],
+              r["destination square misread, given legal"], r["destination square misread, given illegal"]]
+    axes.bar(range(4), values, color=["tab:blue", "tab:red", "tab:blue", "tab:red"])
+    axes.set_xticks(range(4), labels, fontsize=7)
+    axes.set_ylabel("the board probe misreads the square")
+    for index, value in enumerate(values):
+        axes.text(index, value + 0.005, f"{value:.1%}", ha="center", fontsize=9)
+    axes.set_title(f"misread squares against legality ({r['origin illegal']} illegal origins of {data['test positions']})", fontsize=10)
+    axes.grid(True, axis="y", alpha=0.3)
+    figure.tight_layout()
+    save(figure, "interpret-behavior.png")
+
+
+def chart_interpret_transpositions():
+    """The residual stream of transposition pairs: does the model converge on the position?"""
+    data = _interpret("w768l14-g10M", "-transpositions")
+    figure, panels = plt.subplots(1, 2, figsize=(11, 3.8))
+
+    axes = panels[0]
+    sites = list(range(len(data["cosine similarity by site"]["transpositions"])))
+    axes.plot(sites, data["cosine similarity by site"]["transpositions"], "o-", color="tab:red",
+              label="transpositions: the same position, different move orders")
+    axes.plot(sites, data["cosine similarity by site"]["controls (different positions)"], "o-", color="tab:gray",
+              label="controls: different positions, the same ply")
+    axes.set_xlabel("site (0 = the embedding, 1-14 = the layers)")
+    axes.set_ylabel("mean cosine similarity of the pair")
+    axes.set_title("the residual stream converges on the position", fontsize=10)
+    axes.legend(loc="upper center", bbox_to_anchor=(0.5, -0.22), fontsize=8)
+    axes.grid(True, alpha=0.3)
+
+    axes = panels[1]
+    trans = data["next move"]["transpositions"]
+    control = data["next move"]["controls (different positions)"]
+    labels = ["mean KL of the\nnext-move distribution", "median KL", "greedy move agreement"]
+    trans_values = [trans["mean KL (nats)"], trans["median KL"], trans["greedy next-token agreement"]]
+    control_values = [control["mean KL (nats)"], control["median KL"], control["greedy next-token agreement"]]
+    width = 0.35
+    axes.bar([0 - width / 2, 1 - width / 2, 2 - width / 2], trans_values, width, color="tab:red", label="transpositions")
+    axes.bar([0 + width / 2, 1 + width / 2, 2 + width / 2], control_values, width, color="tab:gray", label="controls")
+    axes.set_yscale("log")
+    axes.set_xticks(range(3), labels, fontsize=8)
+    axes.set_ylabel("KL (nats, log)  /  agreement")
+    for x, value in zip([0 - width / 2, 1 - width / 2, 2 - width / 2], trans_values):
+        axes.text(x, value, f"{value:.3f}", ha="center", va="bottom", fontsize=8)
+    for x, value in zip([0 + width / 2, 1 + width / 2, 2 + width / 2], control_values):
+        axes.text(x, value, f"{value:.2f}", ha="center", va="bottom", fontsize=8)
+    axes.set_title("does the transposition matter to the predictions?", fontsize=10)
+    axes.legend(loc="upper center", bbox_to_anchor=(0.5, -0.22), fontsize=8)
+    axes.grid(True, axis="y", alpha=0.3, which="both")
+    figure.tight_layout()
+    save(figure, "interpret-transpositions.png")
+
+
+def chart_interpret_emergence():
+    """The world model over training: when each fact becomes readable."""
+    data = _interpret("emergence-w768l14-g10M")["checkpoints"]
+    steps = sorted(int(step) for step in data)
+    games = [int(step) * 64 / 1e6 for step in steps]  # batch 64 games per step
+    figure, panels = plt.subplots(1, 2, figsize=(11, 3.8))
+
+    axes = panels[0]
+    axes.semilogx(games, [data[str(step)]["held-out loss"] for step in steps], "o-", color="gray", label="held-out loss (right axis)")
+    axes.set_xlabel("training games seen (millions, log)")
+    axes.set_ylabel("probe accuracy / r2")
+    axes2 = axes.twinx()
+    axes.semilogx(games, [data[str(step)]["board accuracy"] for step in steps], "o-", color="tab:red",
+                  label="board (mean square accuracy)")
+    axes.semilogx(games, [data[str(step)]["material r2"] for step in steps], "o-", color="tab:purple", label="material (r2)")
+    axes.semilogx(games, [data[str(step)]["result balanced accuracy"] for step in steps], "o-", color="tab:blue",
+                  label="result (balanced accuracy)")
+    axes.axhline(1 / 3, color="tab:blue", linestyle=":", linewidth=1)
+    axes2.set_ylabel("held-out loss on the probe positions", color="gray")
+    axes2.tick_params(axis="y", colors="gray")
+    axes2.set_ylim(0, 4.8)
+    axes.set_title("the board forms early; the material turns nonlinear", fontsize=10)
+    handles, labels = axes.get_legend_handles_labels()
+    order = [0, 2, 3, 1]
+    axes.legend([handles[i] for i in order], [labels[i] for i in order],
+                loc="upper center", bbox_to_anchor=(0.5, -0.22), fontsize=8, ncol=2)
+    axes.grid(True, alpha=0.3)
+
+    axes = panels[1]
+    axes.semilogx(games, [data[str(step)]["en passant: captured square right"] for step in steps], "o-",
+                  color="tab:green", label="the captured pawn's square read right")
+    axes.semilogx(games, [data[str(step)]["en passant: pawn ghost rate"] for step in steps], "o-",
+                  color="tab:red", label="the ghost pawn: the capture's victim still 'there'")
+    axes.annotate("the rule arrives:\nghosts 33% → 9% → 0", xy=(2.1, 0.33), xytext=(0.35, 0.55), fontsize=8,
+                  arrowprops=dict(arrowstyle="->"))
+    axes.set_xlabel("training games seen (millions, log)")
+    axes.set_ylabel("rate (right after an en passant capture)")
+    axes.set_title("the en passant rule, a phase transition over training", fontsize=10)
+    axes.legend(loc="upper center", bbox_to_anchor=(0.5, -0.22), fontsize=8)
+    axes.grid(True, alpha=0.3)
+    figure.tight_layout()
+    save(figure, "interpret-emergence.png")
+
+
+
 if __name__ == "__main__":
     chart_scaling()
     chart_compression()
@@ -728,7 +847,12 @@ if __name__ == "__main__":
     chart_interpret_implicit()
     chart_interpret_mlp()
     chart_interpret_attention()
+    chart_interpret_behavior()
+    chart_interpret_transpositions()
+    chart_interpret_emergence()
     chart_calibration()
     chart_openings()
+
+
 
 
