@@ -247,9 +247,8 @@ def chart_scaling_curves():
     loglog.set_title("log-log")
     for axes in (linear, loglog):
         axes.grid(True, which="both", alpha=0.3)
-    figure.suptitle("The predicted scaling law of the data runs:  L(D) = 0.778 + 0.158 · D^(-0.53)"
-                   "  —  and the in-flight 99M model, predicted to land at 0.816",
-                   fontsize=11, y=1.04)
+    figure.suptitle("The predicted scaling law of the data runs:  L(D) = 0.778 + 0.158 · D^(-0.53)",
+                    fontsize=11, y=1.04)
     handles, labels = linear.get_legend_handles_labels()
     figure.legend(handles, labels, loc="lower center", ncol=4, fontsize=7,
                   bbox_to_anchor=(0.5, -0.10))
