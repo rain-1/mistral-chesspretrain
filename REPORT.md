@@ -560,10 +560,11 @@ ahead" reads at 0.71 against a 0.5 chance.
 **The openings.** A 100-way probe on the ECO code of the game, trained fresh
 at every ply, answers when the opening ends. At ply 2 the code is already
 0.24 readable (the first move splits e4/d4/c4/Nf3 families); the curve
-peaks at ply 10 with 0.70 (chance 0.01), and halves by ply 18. The opening,
-as a linearly readable region of the residual stream, lasts about 10-20
+peaks at ply 8 with 0.83 (chance 0.01), and halves by ply ~14. The opening,
+as a linearly readable region of the residual stream, lasts about 8-20
 plies — after that the position is a middlegame the model encodes
-differently.
+differently. (The full curve and every number of §6, with controls, are in
+[INTERPRETABILITY.md](INTERPRETABILITY.md).)
 
 ![The site sweep of every case study on the 99M model.](figures/interpret-sweeps.png)
 
