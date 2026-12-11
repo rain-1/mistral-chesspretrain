@@ -239,14 +239,17 @@ def chart_scaling_curves():
 
     linear.set_xlabel("games seen")
     linear.set_ylabel("train loss")
-    linear.set_title("The loss curves of the runs (linear axes)")
+    linear.set_title("linear axes")
     loglog.set_xscale("log")
     loglog.set_yscale("log")
     loglog.set_xlabel("games seen (log)")
     loglog.set_ylabel("train loss (log)")
-    loglog.set_title("The same curves, log-log")
+    loglog.set_title("log-log")
     for axes in (linear, loglog):
         axes.grid(True, which="both", alpha=0.3)
+    figure.suptitle("The predicted scaling law of the data runs:  L(D) = 0.778 + 0.158 · D^(-0.53)"
+                   "  —  and the in-flight 99M model, predicted to land at 0.816",
+                   fontsize=11, y=1.04)
     handles, labels = linear.get_legend_handles_labels()
     figure.legend(handles, labels, loc="lower center", ncol=4, fontsize=7,
                   bbox_to_anchor=(0.5, -0.10))
