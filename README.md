@@ -1,11 +1,24 @@
 # chesspretrain
 
-Held-out evaluation suite for tiny language models pretrained on chess games, in
-the setup of the blog series *Learning to pretrain with chess (when you're GPU
-poor)*: models trained on [dlouapre/smolchess](https://huggingface.co/datasets/dlouapre/smolchess)
+Pretraining and studying tiny language models on chess, in the setup of the
+blog series *Learning to pretrain with chess (when you're GPU poor)*: models
+trained on [dlouapre/smolchess](https://huggingface.co/datasets/dlouapre/smolchess)
 (Lichess games in UCI notation), with a 67-token tokenizer — the 64 squares,
 plus start, end and padding; a move is its origin square then its destination
 square.
+
+Seven models from 0.2M to 99M parameters, pretrained on 262k to 10M games
+(`chesspretrain.train`), then evaluated from every angle: a held-out suite
+with a Stockfish ladder, sampled play, a model-guided alpha-beta search,
+scaling laws in width and data, a muP learning-rate sweep, and a
+thirteen-study interpretability program — linear probes read the board, the
+attack map, check and the castling rights out of the residual stream, and
+steering writes pieces into the model's mind.
+
+**Read the results:** [REPORT.md](REPORT.md) — the training runs, the
+evaluation array, scaling, sampling, search, interpretability (summary) —
+and [INTERPRETABILITY.md](INTERPRETABILITY.md) — the complete study reports
+with every number, control and chart. The charts live in `figures/`.
 
 The suite loads checkpoints in the smolchess format (`{"model": state_dict,
 "step": ...}` — a bare state_dict works too; the width and the number of layers
@@ -25,7 +38,17 @@ games. The 50,000 validation games are the held-out set; the 298,826 strong game
 | `calibration` | Is the model certain where only one move is possible, and uncertain where many are? Entropy and max-probability bucketed by the number of legal moves; Spearman correlation; and on forced positions, does it predicts the move that must be played? |
 | `openings` | Is the perplexity of the common openings much lower than other sequences? Per-ply loss curve, first/middle/last plies, and a per-opening table (ECO codes, top 25). |
 
-## Usage
+## Training a model
+
+```bash
+python -m chesspretrain.train --width 256 --layers 8 --games 1000000 --mup --name w256l8
+```
+
+Width and depth are free; `--mup` carries one learning rate (0.0064, measured
+optimal at 6.3M and 38M parameters) across widths; cosine schedule with 100
+warmup steps; checkpoints land in `checkpoints/<name>/step-<n>.pt`.
+
+## Evaluating
 
 ```bash
 uv sync   # or: pip install -e ".[dev]" in a venv

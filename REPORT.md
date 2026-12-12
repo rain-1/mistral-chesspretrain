@@ -2,12 +2,20 @@
 
 **Repository:** `mistral-chesspretrain` · **Compute:** goblin (NVIDIA RTX 4080, 16 GB) · **Data:** [dlouapre/smolchess](https://huggingface.co/datasets/dlouapre/smolchess)
 
-Five transformer language models — from 0.2M to 99M parameters — were pretrained
-on Lichess games in UCI notation and evaluated with a held-out suite of seven
-evaluations, including a Stockfish skill-level ladder and temperature sampling.
-This report describes the setup, the runs, and what the evaluations show. All
-numbers come from the JSON results under `results/<run>/<step>/`, produced by
-`chesspretrain.runner` on goblin.
+Seven transformer language models — from 0.2M to 99M parameters — were
+pretrained on Lichess games in UCI notation, scaled in both width (0.2M →
+99M) and data (262k → 10M games), and studied from every angle this
+repository could manage: a held-out evaluation suite with a Stockfish
+skill-level ladder, sampled play, a model-guided search, scaling laws,
+learning-rate sweeps under muP, and a thirteen-study interpretability
+program (complete reports in [INTERPRETABILITY.md](INTERPRETABILITY.md)).
+This report describes the setup, the runs, and what they show. All numbers
+come from the JSON results under `results/`, produced on goblin.
+
+**Contents** — §1 the setup · §2 the evaluation array · §3 scaling (the
+width sweep, the data ceiling and breaking it, the 99M model, the learning
+rate) · §4 sampled play · §5 the model-guided search · §6 interpretability
+(the complete study reports) · §7 reproducing everything · §8 limitations.
 
 **Headline results**
 
@@ -21,14 +29,20 @@ numbers come from the JSON results under `results/<run>/<step>/`, produced by
 | Compressed size of a held-out game | 351 bits | 296 bits | 210 bits | 191 bits | 189 bits | 169 bits | **166 bits** |
 | Predicts the move in forced positions | 27% | 37% | 73% | 81% | 82% | 91% | **92%** |
 
-Two findings stand out. First, **legality saturates early and strength grows
+Four findings stand out. First, **legality saturates early and strength grows
 with scale**: every model produces well-formed UCI and (by 6M parameters)
 96%+ legal moves, but only the models above ~6M parameters win games against a
 Stockfish at its lowest levels. Second, **data is the lever**: at 1M games
 the width sweep hit a data ceiling (38M → 99M parameters bought 0.009 nats);
 at 10M games the same models improve by 0.112 and 0.116 nats respectively,
 and the 99M model pulls ahead of the 38M one — capacity pays once the data
-is abundant.
+is abundant. Third, **the models carry a linear world model**: a single
+linear map reads 95% of the board out of the residual stream, the attack
+map, check, the castling rights and the en passant rule along with it —
+and the representation is causally editable (steering: §6.13). Fourth,
+**one learning rate fits all sizes**: under muP the default 0.0064 is the
+measured optimum for both the 6.3M and the 38M model, with the edge of
+stability immediately above it (§3.4).
 
 ---
 
