@@ -62,6 +62,9 @@ def parse_args():
     parser.add_argument("--entropy", type=float, default=0.0)
     parser.add_argument("--warmup", type=int, default=20)
     parser.add_argument("--save-every", type=int, default=25)
+    parser.add_argument("--openings", type=int, default=0,
+                        help="the pool of real-game opening prefixes self-play starts from (0 = from the initial position)")
+    parser.add_argument("--opening-max-ply", type=int, default=16)
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--device", default="auto")
     return parser.parse_args()
@@ -116,16 +119,40 @@ def _forward_rows(model, tokens, device):
 
 
 @torch.no_grad()
-def self_play(model, count, temperature, device):
+def self_play(model, count, temperature, device, openings=None):
     """A batch of games, played all at once, the model against itself.
 
-    Returns the games as token lists and, per ply, the chosen tokens, the
-    legal sets they were drawn from, and the side that moved.
+    With an opening pool, every game starts from a random real-game opening
+    prefix: the model plays both sides, so a deterministic policy would
+    always walk the same lines into repetition draws — diverse openings are
+    what keeps the games (and the gradient) varied.
+
+    Returns the games as token lists, per ply the chosen tokens, the legal
+    sets they were drawn from and the side that moved, the results, and the
+    termination reason of every game.
     """
-    boards = [chess.Board() for _ in range(count)]
-    tokens = [[START] for _ in range(count)]
-    plies = [[] for _ in range(count)]   # per game, per ply: (origin, destination, origins, destinations, side)
+    import random
+
+    boards, tokens, plies = [], [], []
     results = [None] * count
+    terminations = {}
+
+    def fresh_game():
+        """A board and its token prefix: a random opening, or the initial position."""
+        while True:
+            opening = random.choice(openings) if openings else None
+            board = chess.Board()
+            for move in (opening["moves"] if opening else []):
+                board.push(move)
+            if not board.is_game_over():
+                return board, list(opening["tokens"]) if opening else [START]
+
+    for game in range(count):
+        board, prefix = fresh_game()
+        boards.append(board)
+        tokens.append(prefix)
+        plies.append([])
+
     active = list(range(count))
 
     while active:
@@ -151,11 +178,36 @@ def self_play(model, count, temperature, device):
             plies[game][-1][3] = destinations
             board.push(to_move(board, origin, destination))
             if board.is_game_over() or len(board.move_stack) >= MAX_PLIES:
+                outcome = board.outcome()
+                if outcome is None:
+                    reason = "ply cap"
+                else:
+                    reason = outcome.termination.name
+                terminations[reason] = terminations.get(reason, 0) + 1
                 results[game] = _result(board)
                 finished.append(game)
         active = [game for game in active if game not in set(finished)]
 
-    return tokens, plies, results
+    return tokens, plies, results, terminations
+
+
+def opening_pool(count, max_ply, seed):
+    """A pool of opening prefixes from the *training* split (never the
+    validation games the probes are held out on): a random number of plies of
+    a real game, as tokens and as a list of moves."""
+    import random
+
+    from chesspretrain.data import encode, load_split
+
+    rng = random.Random(seed)
+    pool = []
+    for moves in load_split("train", count)["moves"]:
+        moves = moves.split()
+        if not moves:
+            continue
+        prefix = moves[:rng.randint(1, max_ply)]
+        pool.append({"tokens": encode(prefix), "moves": [chess.Move.from_uci(m) for m in prefix]})
+    return pool
 
 
 def build_batch(tokens, plies, results, device):
@@ -167,12 +219,13 @@ def build_batch(tokens, plies, results, device):
     for game, row in enumerate(tokens):
         rows[game, :len(row)] = torch.tensor(row, dtype=torch.long)
 
-    entries = []  # (game, ply, origin, destination, origins, destinations, z from the mover's view)
+    entries = []  # (game, read position, origin, destination, origins, destinations, z from the mover's view)
     for game in range(count):
         outcome = results[game] if results[game] is not None else 0.0
+        offset = len(tokens[game]) - 1 - 2 * len(plies[game])  # the opening prefix, in read positions
         for ply, (origin, destination, origins, destinations, side) in enumerate(plies[game]):
             z = outcome if side == 0 else -outcome
-            entries.append((game, ply, origin, destination, origins, destinations, z))
+            entries.append((game, offset + 2 * ply, origin, destination, origins, destinations, z))
     return rows.to(device), entries
 
 
@@ -190,16 +243,16 @@ def loss_and_step(model, value_head, rows, entries, optimizer, lr, value_coef, e
     logprobs = F.log_softmax(logits, dim=-1)
 
     games = torch.tensor([entry[0] for entry in entries], device=rows.device)
-    positions = torch.tensor([2 * entry[1] for entry in entries], device=rows.device)
+    positions = torch.tensor([entry[1] for entry in entries], device=rows.device)
     outcomes = torch.tensor([entry[6] for entry in entries], device=rows.device, dtype=torch.float32)
     baselines = values[games, positions]
     advantages = outcomes - baselines.detach()
 
     policy, entropies = [], []
-    for (game, ply, origin, destination, origins, destinations, z), advantage in zip(entries, advantages):
-        origin_lp = logprobs[game, 2 * ply, origins] - logprobs[game, 2 * ply, origins].logsumexp(-1)
-        destination_lp = logprobs[game, 2 * ply + 1, destinations] - \
-            logprobs[game, 2 * ply + 1, destinations].logsumexp(-1)
+    for (game, position, origin, destination, origins, destinations, z), advantage in zip(entries, advantages):
+        origin_lp = logprobs[game, position, origins] - logprobs[game, position, origins].logsumexp(-1)
+        destination_lp = logprobs[game, position + 1, destinations] - \
+            logprobs[game, position + 1, destinations].logsumexp(-1)
         policy.append(-advantage * (origin_lp[origins.index(origin)] + destination_lp[destinations.index(destination)]))
         entropies.append(-(origin_lp.exp() * origin_lp).sum() - (destination_lp.exp() * destination_lp).sum())
     policy_loss = torch.stack(policy).mean()
@@ -226,6 +279,8 @@ def main():
     args = parse_args()
     device = device_of(args.device)
     torch.manual_seed(args.seed)
+    import random as _random
+    _random.seed(args.seed)
     torch.backends.cuda.matmul.allow_tf32 = True
     start = time.time()
 
@@ -246,13 +301,17 @@ def main():
     args.out.parent.mkdir(parents=True, exist_ok=True)
     out = {"checkpoint": str(args.checkpoint), "iterations": [], "args": {key: str(value) if isinstance(value, Path) else value for key, value in vars(args).items()}}
 
+    openings = opening_pool(args.openings, args.opening_max_ply, args.seed) if args.openings else None
+    if openings:
+        print(f"opening pool: {len(openings)} prefixes of up to {args.opening_max_ply} plies", flush=True)
+
     for iteration in range(args.iterations + 1):
         # warmup then cosine to zero, as in pretraining
         warmup = min(1.0, (iteration + 1) / max(args.warmup, 1))
         decay = 0.5 * (1 + math.cos(math.pi * min(iteration / max(args.iterations, 1), 1.0)))
         lr = args.lr * warmup * decay
 
-        tokens, plies, results = self_play(model, args.batch, args.temperature, device)
+        tokens, plies, results, terminations = self_play(model, args.batch, args.temperature, device, openings)
         rows, entries = build_batch(tokens, plies, results, device)
         stats = loss_and_step(model, value_head, rows, entries, optimizer,
                               lr, args.value_coef, args.entropy)
@@ -261,14 +320,17 @@ def main():
         line = {"iteration": iteration, "pl games": (iteration + 1) * args.batch,
                 "white wins": sum(1 for r in outcomes if r > 0) / len(outcomes),
                 "draws": sum(1 for r in outcomes if r == 0) / len(outcomes),
-                "mean length": sum(len(p) for p in plies) / len(plies), **stats,
+                "mean length": sum(len(p) for p in plies) / len(plies),
+                "terminations": {name: round(count / max(sum(terminations.values()), 1), 3)
+                                 for name, count in terminations.items()},
+                **stats,
                 "seconds": time.time() - start}
         out["iterations"].append(line)
         print(f"step {iteration:5d} | {(iteration + 1) * args.batch:7d} games | "
               f"white {line['white wins']:.2f} draws {line['draws']:.2f} | "
               f"len {line['mean length']:.1f} | policy {stats['policy loss']:+.4f} | "
               f"value r2 {stats['value r2']:+.3f} | entropy {stats['entropy (bits)']:.2f} | "
-              f"grad {stats['grad norm']:.2f} | {line['seconds']:.0f}s", flush=True)
+              f"grad {stats['grad norm']:.2f} | {line['terminations']} | {line['seconds']:.0f}s", flush=True)
         args.out.write_text(json.dumps(out, indent=1) + "\n")
 
         if iteration % args.save_every == 0 or iteration == args.iterations:
