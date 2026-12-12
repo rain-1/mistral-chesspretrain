@@ -927,6 +927,8 @@ def _sweep_runs(prefix):
     """The runs of one LR sweep: (lr, validation loss, training curve) per run."""
     runs = []
     for directory in sorted((RESULTS / "curves").glob(f"{prefix}*")):
+        if not (directory / "training.json").exists():
+            continue  # a run that has not landed yet
         data = json.load(open(directory / "training.json"))
         if data["validation_loss"] is None or not data["curves"]["train_loss"]:
             continue
