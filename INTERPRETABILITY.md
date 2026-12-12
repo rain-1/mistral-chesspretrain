@@ -607,7 +607,58 @@ forget.
 
 ---
 
-## What the thirteen studies establish, together
+## Study 15 — Ablation: are the last-touch heads the mechanism?
+
+**Question.** Study 8 found the square-tracking heads — L7H6, L4H17 — but
+attention onto the last touch is correlation. Zero the heads and see what
+breaks: if they carry the board, the board must go; if they only read it
+redundantly, something else must give.
+
+**Method.** The attention output of a head is a bias-free linear map of
+the concatenated head outputs, so zeroing one head's output is an exact
+surgical removal. Six conditions, each on the same 20,000 held-out games,
+one sampled position per game, split by game: the clean model; L7H6 alone;
+L4H17 alone; both; the two *same-layer controls* (L4H1 and L7H18, the
+least last-touch mass of their layers); and a seeded random pair.
+Measured per condition: the held-out loss, the board probe (retrained on
+the ablated activations, and the clean probe applied to them), the errors
+by last-touch recency of the square, the raw two-step greedy move, and
+the remaining heads' last-touch mass.
+
+**Evidence.** The loss first — the headline:
+
+| condition | loss (held-out) | Δ loss | board probe | origin legality | dest. legality |
+|---|---|---|---|---|---|
+| clean | 0.8105 | — | 94.3% | 99.9% | 65.2% |
+| **L7H6 zeroed** | 1.1503 | **+0.340** | 94.1% | 99.0% | 59.1% |
+| L4H17 zeroed | 0.8656 | +0.055 | 94.1% | 99.7% | 63.7% |
+| **both zeroed** | 1.2156 | **+0.405** | 93.9% | 98.3% | 58.3% |
+| same-layer controls | 0.8235 | +0.013 | 94.3% | 99.9% | 64.6% |
+| random pair | 0.8219 | +0.011 | 94.2% | 99.9% | 64.9% |
+
+One head out of 336, removed: **+0.34 loss** (the model falls back to
+between its 5M-game and 1M-game selves). The controls — heads removed
+from the *same two layers* — cost 0.013, a 30× gap that cannot be
+"removing any head hurts." The dissociation is the second half: the
+board probe, retrained, reads **94.1%** (clean: 94.3%), and even the
+*clean* probe applied to the ablated stream reads 93.6%. The board
+information survives almost intact; the computation that used it does
+not. By recency, the extra errors land on the *just-touched* squares
+(1–2 plies: 13.5% → 16.0% occupied error; the old squares are unchanged)
+— the opposite of a memory store, consistent with an *event reader*.
+
+**Interpretation.** L7H6 is causally necessary for the model's
+next-token computation but not for the board's presence in the residual
+stream: the tracking information is redundant across heads (Study 8
+already showed a plateau of mid-strength trackers behind the top two),
+yet the specific pathway the model built to *use* it runs through this
+one head. Representation is distributed; computation is concentrated.
+
+![Ablating the last-touch heads.](figures/interpret-ablation.png)
+
+---
+
+## What the fifteen studies establish, together
 
 1. **A world model, assembled.** A transformer trained only on next-move
    prediction linearly represents the board (95%), the attack map (81%),
@@ -621,6 +672,9 @@ forget.
    ghost-pawn error.
 3. **It is causally editable.** The probe directions are the model's
    directions: writing and blinding pieces changes what it wants to move.
+   And the mechanism is causally local: zeroing L7H6 — one head of 336 —
+   costs +0.34 loss while the board stays 94% readable in the residual
+   stream. The representation is redundant; the computation is not.
 4. **It knows a little about who is winning** — positionally beyond
    material (value R² 0.62), sharpening through the game (0.35 → 0.49) —
    but only a little, and the MLP probe proves that is the model's limit,
@@ -629,8 +683,11 @@ forget.
    (not distant ones), and illegal moves are *not* caused by misread
    boards — the model errs in move geometry, not in world state.
 
-**Open questions.** The attention claim (Study 8) is correlational until
-the tracking heads are ablated. The en-passant *availability* bit needs a
-targeted sample (0.12% base rate made the probe underpowered). And the
-material's migration from linear to nonlinear storage (Studies 2, 7, 11)
-invites a dictionary-learning look at what the abstract code became.
+**Open questions.** The attention claim is now causal (Study 15: the head
+is necessary for the computation, the information is redundant). The
+en-passant *availability* bit still needs a targeted sample (its 0.12%
+base rate made the probe underpowered). The material's migration from
+linear to nonlinear storage (Studies 2, 7, 11) still invites a
+dictionary-learning look at what the abstract code became. And whether
+RL installs the value function that imitation left faint — the next
+study, on the fine-tuned model.

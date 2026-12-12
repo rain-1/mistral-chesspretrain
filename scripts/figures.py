@@ -978,6 +978,72 @@ def chart_lr_sweep():
 
 
 
+def chart_ablation():
+    """The ablation of the last-touch heads: what breaks when they are zeroed."""
+    data = _interpret("w768l14-g10M", "-ablation")
+    order = ["clean", "L7H6", "L4H17", "L7H6+L4H17",
+             "same-layer controls (L4H1, L7H18)", "random pair [(12, 13), (13, 12)]"]
+    conditions = [data["conditions"][name] for name in order]
+    labels = ["clean", "L7H6", "L4H17", "both", "controls\n(same layers)", "random\npair"]
+    last_touch = [True, True, True, True, False, False]  # the two control conditions
+    colors = ["#4477aa", "#ee6677", "#ee6677", "#ee6677", "#777777", "#bbbbbb"]
+
+    figure, panels = plt.subplots(1, 4, figsize=(16, 4.0))
+
+    # the loss, the headline: the last-touch heads are 30x more costly than the controls
+    axes = panels[0]
+    axes.bar(range(6), [entry["loss"] for entry in conditions], color=colors)
+    axes.axhline(conditions[0]["loss"], color="#4477aa", linestyle="--", linewidth=1)
+    axes.set_xticks(range(6), labels, fontsize=8)
+    axes.set_ylabel("loss on held-out games")
+    axes.set_title("the loss", fontsize=10)
+    axes.grid(True, alpha=0.3, axis="y")
+
+    # the board probe: retrained on the ablated activations, and the clean probe applied to them
+    axes = panels[1]
+    width = 0.4
+    retrained = [entry["board"]["mean accuracy"] for entry in conditions]
+    transferred = [entry["board"]["clean probe, mean accuracy"] for entry in conditions]
+    axes.bar(numpy.arange(6) - width / 2, retrained, width, label="probe retrained", color="#4477aa")
+    axes.bar(numpy.arange(6) + width / 2, transferred, width, label="clean probe applied", color="#ee6677")
+    axes.axhline(data["majority baseline"], color="black", linestyle=":", linewidth=1, label="majority baseline")
+    axes.set_xticks(range(6), labels, fontsize=8)
+    axes.set_ylabel("board accuracy")
+    axes.set_ylim(0.90, 1.0)
+    axes.set_title("the board, still readable", fontsize=10)
+    axes.legend(loc="upper center", bbox_to_anchor=(0.5, -0.18), fontsize=8, ncol=3)
+    axes.grid(True, alpha=0.3, axis="y")
+
+    # the raw two-step greedy move: the destination choice is what breaks
+    axes = panels[2]
+    axes.bar(range(6), [entry["raw move"]["origin legality"] for entry in conditions], color=colors)
+    axes.set_xticks(range(6), labels, fontsize=8)
+    axes.set_ylabel("origin legality of the raw move")
+    axes.set_ylim(0.95, 1.0)
+    axes.set_title("the raw move, origin step", fontsize=10)
+    axes.grid(True, alpha=0.3, axis="y")
+
+    # the errors by last-touch recency: the damage is on the just-touched squares
+    axes = panels[3]
+    buckets = ["1-2", "3-5", "6-10", "11-20", "21-40", "41+ plies ago"]
+    picks = ["clean", "L7H6", "L7H6+L4H17", "same-layer controls (L4H1, L7H18)"]
+    line_colors = ["#4477aa", "#ee6677", "#aa3377", "#777777"]
+    for name, color in zip(picks, line_colors):
+        entries = data["conditions"][name]["board"]["error by last-touch recency"]
+        axes.plot(range(len(buckets)), [entries[b]["occupied error rate"] for b in buckets],
+                  marker="o", color=color, label=name if name != picks[0] else "clean")
+    axes.set_xticks(range(len(buckets)), buckets, fontsize=8)
+    axes.set_xlabel("plies since the square was last touched")
+    axes.set_ylabel("occupied error rate")
+    axes.set_title("probe errors by last-touch recency", fontsize=10)
+    axes.legend(loc="upper center", bbox_to_anchor=(0.5, -0.18), fontsize=8, ncol=2)
+    axes.grid(True, alpha=0.3)
+
+    figure.suptitle("Ablating the last-touch heads (99M model): the computation breaks, the board survives", y=1.03)
+    figure.tight_layout()
+    save(figure, "interpret-ablation.png")
+
+
 if __name__ == "__main__":
     chart_scaling()
     chart_compression()
@@ -1004,6 +1070,7 @@ if __name__ == "__main__":
     chart_interpret_value()
     chart_interpret_steering()
     chart_lr_sweep()
+    chart_ablation()
     chart_calibration()
     chart_openings()
 

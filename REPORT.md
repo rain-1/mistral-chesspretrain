@@ -850,6 +850,37 @@ forget.
 
 ![Steering: writing and blinding.](figures/interpret-steering.png)
 
+### 6.14 Ablation: the head that carries the computation
+
+Steering edits the *representation*; ablation tests the *mechanism*. The
+attention study (§6.7) found the square-tracking heads — L7H6 and L4H17,
+which look at the last touch of the queried square an order of magnitude
+above their recency baselines. Zeroing a head's attention output is an
+exact surgery (the attention output is a bias-free linear map of the
+concatenated heads), so on the same 20,000 held-out games:
+
+| condition | held-out loss | Δ loss | board probe | dest. legality of the raw move |
+|---|---|---|---|---|
+| clean | 0.8105 | — | 94.3% | 65.2% |
+| **L7H6 zeroed** | 1.1503 | **+0.340** | 94.1% | 59.1% |
+| L4H17 zeroed | 0.8656 | +0.055 | 94.1% | 63.7% |
+| both zeroed | 1.2156 | +0.405 | 93.9% | 58.3% |
+| same-layer controls (L4H1, L7H18) | 0.8235 | +0.013 | 94.3% | 64.6% |
+| random pair | 0.8219 | +0.011 | 94.2% | 64.9% |
+
+The dissociation is the finding: one head out of 336 costs +0.34 loss —
+the model falls back to roughly its 1M-game self — 30× what removing
+*any* head from the same layers costs. Yet the board probe, retrained on
+the ablated activations, still reads 94.1%, and the clean probe applied
+to them 93.6%: the board information is still in the residual stream.
+The representation is redundant across the plateau of tracking heads; the
+computation is not — the specific pathway the model built to *use* the
+board runs through L7H6. Its extra probe errors land on the just-touched
+squares (13.5% → 16.0% occupied error at 1-2 plies since the touch, the
+old squares unchanged): an event reader, not a memory store.
+
+![Ablating the last-touch heads.](figures/interpret-ablation.png)
+
 ## 7. Reproducing
 
 ```bash
