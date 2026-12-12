@@ -421,21 +421,22 @@ sweep of §3.1 ran one step below the cliff. And no rate outright
 diverges: even at 16× the optimum the run recovers (under the cosine
 schedule) to 3.21, worse than the 0.2M small model but still a model.
 
-The same grid, one size up — the 38M model (big, 512×12, 1M games), the
-four rates that bracket the optimum so far (the three beyond 0.0128 are
-still training as of this writing, and only extend the degradation
-tail):
+The same grid, one size up — the 38M model (big, 512×12, 1M games):
 
-| peak LR | 0.0016 | 0.0032 | 0.0064 | 0.0128 |
-|---|---|---|---|---|
-| big (38M) held-out loss | 0.961 | 0.947 | **0.937** | 1.107 |
+| peak LR | 0.0016 | 0.0032 | 0.0064 | 0.0128 | 0.0256 | 0.0512 | 0.1024 |
+|---|---|---|---|---|---|---|---|
+| big (38M) held-out loss | 0.961 | 0.947 | **0.937** | 1.107 | 1.978 | 2.780 | 3.034 |
 
 The optimum stays **exactly at 0.0064** — muP's central promise, holding
 the best rate in place from the 0.8M model it was tuned on to the 6.3M
 and the 38M model. The shape holds too: the same sharp right edge (one
-doubling costs +0.17 nats) and the same gentle left slope (one halving,
-+0.025). Every run of this report, in other words, trained at the rate a
-0.8M-model sweep would have picked.
+doubling costs +0.17 nats), the same gentle left slope (one halving,
++0.025), and again no outright divergence — the tail lands at 3.03,
+marginally better than the medium model's 3.21 at the same rate: the
+bigger model takes the moderate overdoses a little better (1.98 vs
+2.08 at 4×) and the extreme ones about the same. Every run of this
+report, in other words, trained at the rate a 0.8M-model sweep would
+have picked.
 
 ![The learning rate sweep, medium and big.](figures/lr-sweep.png)
 
