@@ -400,6 +400,29 @@ The whole battery of the 99M model's evaluations, one panel each:
 
 ![The battery of the latest model's performance: the opponent ladder, the search, compression, calibration, openings, free play, per-ply loss, and its headline numbers.](figures/w768-g10M-dashboard.png)
 
+### 3.4 The learning rate: the default sits at the optimum
+
+Every run of this report uses the same peak learning rate, 0.0064, tuned
+once on the 0.8M base model and carried to every width by the muP
+parameterization. A sweep of the medium model (w256l8, 6.3M parameters,
+1M games, the configuration of §3.1) at seven muP-scaled rates — powers of
+two from 0.0016 to 0.1024 — validates the choice:
+
+| peak LR | 0.0016 | 0.0032 | 0.0064 | 0.0128 | 0.0256 | 0.0512 | 0.1024 |
+|---|---|---|---|---|---|---|---|
+| held-out loss | 1.105 | 1.067 | **1.034** | 1.268 | 2.084 | 2.664 | 3.207 |
+
+Three observations. The default lands **exactly at the optimum** — the
+rate tuned on a 0.8M model is the best rate for a 6.3M model, which is
+muP doing its job. The valley is sharply asymmetric: halving the rate
+costs 0.03 nats, doubling it costs 0.23, and the edge of stability sits
+immediately to the right of the default — lucky, since the whole width
+sweep of §3.1 ran one step below the cliff. And no rate outright
+diverges: even at 16× the optimum the run recovers (under the cosine
+schedule) to 3.21, worse than the 0.2M small model but still a model.
+
+![The learning rate sweep.](figures/lr-sweep.png)
+
 ## 4. Sampling from the policy: enumerate the legal moves, renormalize — and the samples play at strength
 
 The duel eval first played the model's most likely legal move (greedy), then

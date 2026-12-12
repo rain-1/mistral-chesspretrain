@@ -920,6 +920,62 @@ def chart_interpret_steering():
 
 
 
+LR_SWEEPS = [("w256l8-lr", "w256l8 (6.3M)", "tab:blue"), ("big-lr", "big (38M)", "tab:red")]
+
+
+def _sweep_runs(prefix):
+    """The runs of one LR sweep: (lr, validation loss, training curve) per run."""
+    runs = []
+    for directory in sorted((RESULTS / "curves").glob(f"{prefix}*")):
+        data = json.load(open(directory / "training.json"))
+        if data["validation_loss"] is None or not data["curves"]["train_loss"]:
+            continue
+        games = [step * data["batch_size"] for step in data["curves"]["step"]]
+        runs.append({"lr": data["learning_rate"], "validation": data["validation_loss"],
+                     "games": games, "loss": data["curves"]["train_loss"]})
+    return sorted(runs, key=lambda run: run["lr"])
+
+
+def chart_lr_sweep():
+    """The learning rate sweep: validation loss against the learning rate, and the runs."""
+    figure, panels = plt.subplots(1, 2, figsize=(11, 3.9))
+
+    # left: validation loss against the learning rate, one line per model size
+    axes = panels[0]
+    for prefix, label, color in LR_SWEEPS:
+        runs = _sweep_runs(prefix)
+        if not runs:
+            continue
+        axes.loglog([run["lr"] for run in runs], [run["validation"] for run in runs],
+                    "o-", color=color, label=f"{label} parameters")
+    axes.axvline(0.0064, color="gray", linestyle=":", linewidth=1,
+                 label="0.0064: the default of every run")
+    axes.set_xlabel("peak learning rate (muP-scaled, log)")
+    axes.set_ylabel("held-out loss")
+    axes.set_title("the optimum sits at the default, with a sharp right edge", fontsize=10)
+    axes.legend(loc="upper center", bbox_to_anchor=(0.5, -0.2), fontsize=8)
+    axes.grid(True, alpha=0.3, which="both")
+
+    # right: the training curves of the medium model, one per learning rate
+    axes = panels[1]
+    runs = _sweep_runs("w256l8-lr")
+    colormap = plt.cm.coolwarm(numpy.linspace(0.05, 0.95, len(runs)))
+    for run, color in zip(runs, colormap):
+        smooth = max(1, len(run["games"]) // 300)
+        losses = numpy.array(run["loss"])
+        trimmed = losses[:len(losses) // smooth * smooth].reshape(-1, smooth).mean(1)
+        games = run["games"][:len(trimmed) * smooth:smooth]
+        axes.plot(games, trimmed, linewidth=1.2, color=color, label=f"lr {run['lr']}")
+    axes.set_xlabel("games seen")
+    axes.set_ylabel("train loss (smoothed)")
+    axes.set_title("the medium model (w256l8): each learning rate, same games", fontsize=10)
+    axes.legend(loc="upper center", bbox_to_anchor=(0.5, -0.42), fontsize=7, ncol=4)
+    axes.grid(True, alpha=0.3)
+    figure.tight_layout()
+    save(figure, "lr-sweep.png")
+
+
+
 if __name__ == "__main__":
     chart_scaling()
     chart_compression()
@@ -945,8 +1001,11 @@ if __name__ == "__main__":
     chart_interpret_state()
     chart_interpret_value()
     chart_interpret_steering()
+    chart_lr_sweep()
     chart_calibration()
     chart_openings()
+
+
 
 
 
