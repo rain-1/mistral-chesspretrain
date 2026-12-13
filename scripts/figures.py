@@ -147,8 +147,10 @@ def chart_temperature():
 
 
 def chart_data_scaling():
-    """The data-scaling runs of the 38M model: 1M, 5M and 10M training games."""
-    runs = [("big/step-15625", "1M", 1), ("big-g5M/step-78125", "5M", 5), ("big-g10M/step-156250", "10M", 10)]
+    """The data-scaling runs of the 38M model: 1M, 5M, 10M and 20M training games.
+    The 20M run is the test of the law fitted to the first three points."""
+    runs = [("big/step-15625", "1M", 1), ("big-g5M/step-78125", "5M", 5),
+            ("big-g10M/step-156250", "10M", 10), ("big-g20M/step-312500", "20M", 20)]
 
     def result(path, name):
         return json.load(open(RESULTS / path / f"{name}.json"))["result"]
@@ -156,16 +158,20 @@ def chart_data_scaling():
     losses = [result(path, "loss") for path, _, _ in runs]
     duels = [result(path, "duels") for path, _, _ in runs]
     compression = [result(path, "compression") for path, _, _ in runs]
-    games = [1, 5, 10]
+    games = [1, 5, 10, 20]
     law, parameters = _data_law([(1, losses[0]["validation"]["loss"]), (5, losses[1]["validation"]["loss"]),
                                  (10, losses[2]["validation"]["loss"])])
     span = numpy.logspace(0, math.log10(20), 100)  # the fit, from 1M to 20M games
 
     figure, (loss_axes, ladder_axes, compression_axes) = plt.subplots(1, 3, figsize=(11, 3.2))
-    loss_axes.semilogx(games, [e["validation"]["loss"] for e in losses], "o-", label="validation")
-    loss_axes.semilogx(games, [e["strong"]["loss"] for e in losses], "s--", label="strong (both ≥2200)")
+    loss_axes.semilogx(games[:3], [e["validation"]["loss"] for e in losses[:3]], "o-", label="validation")
+    loss_axes.semilogx(games[:3], [e["strong"]["loss"] for e in losses[:3]], "s--", label="strong (both ≥2200)")
     loss_axes.semilogx(span, [law(d) for d in span], ":", color="tab:blue",
                        label="power law fitted to the three points")
+    # the 20M run: the test of the extrapolation
+    loss_axes.semilogx([20], [losses[3]["validation"]["loss"]], "*", markersize=14, color="black",
+                       label=f"the 20M test: {losses[3]['validation']['loss']:.4f} "
+                             f"vs {law(20):.4f} predicted")
     loss_axes.plot([1, 10], [0.9273, 0.8110], "o-", color="tab:red",
                    label="w768l14 (99M): the 1M and 10M game runs")
     loss_axes.set_ylabel("held-out loss")
@@ -1044,6 +1050,116 @@ def chart_ablation():
     save(figure, "interpret-ablation.png")
 
 
+def chart_rl():
+    """The four RL runs: collapse, flattening, survival, and the expert-iteration
+    damage — with the before/after bars of everything the runs touched."""
+    def rl(name):
+        return json.load(open(RESULTS / "rl" / f"{name}.json"))["iterations"]
+
+    runs = [("big-g10M-rl-collapse", "v1: collapsed (repetition draws)", "#cc3311"),
+            ("big-g10M-rl", "v2: flattened (entropy bonus 0.01)", "#ee7733"),
+            ("big-g10M-rl3", "v3: tuned REINFORCE (survived)", "#009988"),
+            ("big-g10M-exit", "v4: expert iteration (damaged)", "#33bbee")]
+
+    figure, panels = plt.subplots(2, 2, figsize=(11, 6.4))
+
+    # the draws during training: the v1 collapse
+    axes = panels[0][0]
+    for name, label, color in runs:
+        line = rl(name)
+        axes.plot([e["pl games"] / 1000 for e in line], [e["draws"] for e in line], color=color, label=label)
+    axes.axhline(0.97, color="#cc3311", linestyle=":", linewidth=1)
+    axes.text(1, 0.985, "the collapse: 97% draws", fontsize=7, color="#cc3311")
+    axes.set_xlabel("self-play games (thousands)")
+    axes.set_ylabel("drawn games")
+    axes.set_title("draws during training", fontsize=10)
+    axes.legend(loc="upper center", bbox_to_anchor=(0.5, -0.28), fontsize=7, ncol=2)
+    axes.grid(True, alpha=0.3)
+
+    # the policy entropy during training: the v2 flattening
+    axes = panels[0][1]
+    for name, label, color in runs:
+        line = rl(name)
+        axes.plot([e["pl games"] / 1000 for e in line], [e["entropy (bits)"] for e in line], color=color)
+    axes.axhline(1.9, color="gray", linestyle=":", linewidth=1)
+    axes.text(0.5, 4.45, "the flattening: entropy 1.9 → 4.4 bits", fontsize=7, color="#ee7733")
+    axes.set_xlabel("self-play games (thousands)")
+    axes.set_ylabel("policy entropy (bits)")
+    axes.set_title("policy entropy during training", fontsize=10)
+    axes.grid(True, alpha=0.3)
+
+    # the bars: what each run did to the model
+    axes = panels[1][0]
+    labels = ["pretrained", "v2 flattened", "v3 tuned", "v4 expert it."]
+    mates = [json.load(open(RESULTS / "interpret" / f"{n}-mates.json"))["restricted greedy"]["find rate"]
+             for n in ("big-g10M", "big-g10M-rl", "big-g10M-rl3", "big-g10M-exit")]
+    axes.bar(range(4), mates, color=["#4477aa", "#ee7733", "#009988", "#33bbee"])
+    axes.axhline(0.040, color="gray", linestyle=":", linewidth=1, label="a random legal mover (0.040)")
+    axes.axhline(0.489, color="#4477aa", linestyle=":", linewidth=1, label="the pretrained model (0.489)")
+    axes.set_xticks(range(4), labels, fontsize=8)
+    axes.set_ylabel("mate-in-1 find rate")
+    axes.set_title("can it still find the mating move?", fontsize=10)
+    axes.legend(loc="upper center", bbox_to_anchor=(0.5, -0.18), fontsize=7)
+    axes.grid(True, alpha=0.3, axis="y")
+
+    axes = panels[1][1]
+    value_r2 = [json.load(open(RESULTS / "interpret" / f"{n}-value.json"))["r2"]["residual stream, linear"]
+                for n in ("big-g10M", "big-g10M-rl", "big-g10M-rl3", "big-g10M-exit")]
+    axes.bar(range(4), value_r2, color=["#4477aa", "#ee7733", "#009988", "#33bbee"])
+    axes.set_xticks(range(4), labels, fontsize=8)
+    axes.set_ylabel("value probe R² (residual, linear)")
+    axes.set_title("who is winning, still readable?", fontsize=10)
+    axes.grid(True, alpha=0.3, axis="y")
+
+    figure.suptitle("Four attempts at RL on the 38M model: none installed the value function", y=0.99)
+    figure.tight_layout()
+    save(figure, "rl.png")
+
+
+def chart_mates():
+    """The mating move across models: the find rate, the mass on the mate, and
+    the mate-in-2 path."""
+    def mates(name):
+        return json.load(open(RESULTS / "interpret" / f"{name}.json"))
+
+    base = mates("base-mates") if (RESULTS / "interpret" / "base-mates.json").exists() else None
+    figure, panels = plt.subplots(1, 2, figsize=(11, 3.6))
+
+    # the find rate across models
+    axes = panels[0]
+    entries = [("base 0.8M", "base-mates"), ("big-g10M 38M", "big-g10M-mates"),
+               ("w768l14-g10M 99M", "w768l14-g10M-mates"), ("RL v2", "big-g10M-rl-mates"),
+               ("RL v3", "big-g10M-rl3-mates"), ("expert it.", "big-g10M-exit-mates")]
+    labels, rates, masses = [], [], []
+    for label, name in entries:
+        path = RESULTS / "interpret" / f"{name}.json"
+        if not path.exists():
+            continue
+        d = mates(name)
+        labels.append(label)
+        rates.append(d["restricted greedy"]["find rate"])
+        masses.append(d["unique mates"]["mean mass on the mate"])
+    axes.bar(range(len(labels)), rates, color=["#4477aa"] * 3 + ["#ee7733", "#009988", "#33bbee"])
+    axes.axhline(0.040, color="gray", linestyle=":", linewidth=1, label="a random legal mover (0.040)")
+    axes.set_xticks(range(len(labels)), labels, fontsize=8)
+    axes.set_ylabel("mate-in-1 find rate")
+    axes.set_title("the mating move, found (or not)", fontsize=10)
+    axes.legend(loc="upper center", bbox_to_anchor=(0.5, -0.18), fontsize=8)
+    axes.grid(True, alpha=0.3, axis="y")
+
+    # the mass on the unique mate, and the mate-in-2 path of the 99M model
+    axes = panels[1]
+    axes.bar(range(len(labels)), masses, color=["#4477aa"] * 3 + ["#ee7733", "#009988", "#33bbee"])
+    axes.set_xticks(range(len(labels)), labels, fontsize=8)
+    axes.set_ylabel("probability mass on the unique mate")
+    axes.set_title("the mass the model puts on the mating move", fontsize=10)
+    axes.grid(True, alpha=0.3, axis="y")
+
+    figure.suptitle("The mating move, from the transcripts of held-out games (n=1892)", y=1.02)
+    figure.tight_layout()
+    save(figure, "mates.png")
+
+
 if __name__ == "__main__":
     chart_scaling()
     chart_compression()
@@ -1071,6 +1187,8 @@ if __name__ == "__main__":
     chart_interpret_steering()
     chart_lr_sweep()
     chart_ablation()
+    chart_rl()
+    chart_mates()
     chart_calibration()
     chart_openings()
 

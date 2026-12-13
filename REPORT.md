@@ -4,30 +4,34 @@
 
 Seven transformer language models — from 0.2M to 99M parameters — were
 pretrained on Lichess games in UCI notation, scaled in both width (0.2M →
-99M) and data (262k → 10M games), and studied from every angle this
+99M) and data (262k → 20M games), and studied from every angle this
 repository could manage: a held-out evaluation suite with a Stockfish
-skill-level ladder, sampled play, a model-guided search, scaling laws,
-learning-rate sweeps under muP, and a thirteen-study interpretability
-program (complete reports in [INTERPRETABILITY.md](INTERPRETABILITY.md)).
-This report describes the setup, the runs, and what they show. All numbers
-come from the JSON results under `results/`, produced on goblin.
+skill-level ladder, sampled play, a model-guided search, scaling laws
+(and their test), learning-rate sweeps under muP, a fifteen-study
+interpretability program (complete reports in
+[INTERPRETABILITY.md](INTERPRETABILITY.md)), and four attempts at
+reinforcement learning — three of them cautionary tales, all of them
+instructive. This report describes the setup, the runs, and what they
+show. All numbers come from the JSON results under `results/`, produced on
+goblin.
 
 **Contents** — §1 the setup · §2 the evaluation array · §3 scaling (the
 width sweep, the data ceiling and breaking it, the 99M model, the learning
 rate) · §4 sampled play · §5 the model-guided search · §6 interpretability
-(the complete study reports) · §7 reproducing everything · §8 limitations.
+(the complete study reports) · §7 reinforcement learning (and the mating
+move) · §8 reproducing everything · §9 limitations.
 
 **Headline results**
 
-| | small | base | w256l8 | big | w768l14 | big-g10M | w768l14-g10M |
-|---|---|---|---|---|---|---|---|
-| Parameters | 205,248 | 804,224 | 6,326,016 | 37,824,000 | 99,215,616 | 37,824,000 | **99,215,616** |
-| Training games | 262,144 | 262,144 | 1,000,000 | 1,000,000 | 1,000,000 | 10,000,000 | **10,000,000** |
-| Held-out loss | 1.736 | 1.461 | 1.034 | 0.936 | 0.927 | 0.824 | **0.811** |
-| Legal moves (greedy) | 75.1% | 83.8% | 96.6% | 98.4% | 98.5% | 99.5% | **99.6%** |
-| Score vs Stockfish level 0 / 1 / 2 | 0 / 0 / 0 | 0.5 / 1 / 0 | 4.5 / 3.5 / 3 | 13.5 / 9 / 6 | 12 / 9 / 5 | 42.5 / 23 / 21.5 | **47.5 / 33.5 / 22** |
-| Compressed size of a held-out game | 351 bits | 296 bits | 210 bits | 191 bits | 189 bits | 169 bits | **166 bits** |
-| Predicts the move in forced positions | 27% | 37% | 73% | 81% | 82% | 91% | **92%** |
+| | small | base | w256l8 | big | w768l14 | big-g10M | w768l14-g10M | big-g20M |
+|---|---|---|---|---|---|---|---|---|
+| Parameters | 205,248 | 804,224 | 6,326,016 | 37,824,000 | 99,215,616 | 37,824,000 | **99,215,616** | 37,824,000 |
+| Training games | 262,144 | 262,144 | 1,000,000 | 1,000,000 | 1,000,000 | 10,000,000 | **10,000,000** | 20,000,000 |
+| Held-out loss | 1.736 | 1.461 | 1.034 | 0.936 | 0.927 | 0.824 | **0.811** | **0.806** |
+| Legal moves (greedy) | 75.1% | 83.8% | 96.6% | 98.4% | 98.5% | 99.5% | **99.6%** | 99.6% |
+| Score vs Stockfish level 0 / 1 / 2 | 0 / 0 / 0 | 0.5 / 1 / 0 | 4.5 / 3.5 / 3 | 13.5 / 9 / 6 | 12 / 9 / 5 | 42.5 / 23 / 21.5 | **47.5 / 33.5 / 22** | 48.5 / 31.5 / 21.5 |
+| Compressed size of a held-out game | 351 bits | 296 bits | 210 bits | 191 bits | 189 bits | 169 bits | **166 bits** | 164 bits |
+| Predicts the move in forced positions | 27% | 37% | 73% | 81% | 82% | 91% | **92%** | 93% |
 
 Four findings stand out. First, **legality saturates early and strength grows
 with scale**: every model produces well-formed UCI and (by 6M parameters)
@@ -39,10 +43,22 @@ and the 99M model pulls ahead of the 38M one — capacity pays once the data
 is abundant. Third, **the models carry a linear world model**: a single
 linear map reads 95% of the board out of the residual stream, the attack
 map, check, the castling rights and the en passant rule along with it —
-and the representation is causally editable (steering: §6.13). Fourth,
-**one learning rate fits all sizes**: under muP the default 0.0064 is the
-measured optimum for both the 6.3M and the 38M model, with the edge of
-stability immediately above it (§3.4).
+and the representation is causally editable (steering: §6.13); one head
+of 336, L7H6, carries the computation though not the information (its
+ablation costs +0.34 loss while the board stays 94% readable, §6.14).
+Fourth, **one learning rate fits all sizes**: under muP the default 0.0064
+is the measured optimum for both the 6.3M and the 38M model, with the edge
+of stability immediately above it (§3.4). Fifth,
+**the data-scaling law extrapolates**: fitted to 1M/5M/10M games,
+it predicted 0.810 for 20M; the run came in at 0.806 (§3.2). Sixth,
+**the mating move is a lens**: from the transcripts of held-out games,
+the models find mate-in-1 at 11% (0.8M) → 49% (38M) → 52% (99M) against
+a 4% random mover, and stay on a mate-in-2 path at 55% vs 6% (§7.3) —
+but RL can destroy the skill (§7). Seventh, **outcome-only RL at this
+scale does not install a value function**: four attempts — collapse,
+flattening, survival-without-gain, and an expert-iteration bootstrap
+failure — leave the result and value probes at or below their pretrained
+levels (§7).
 
 ---
 
@@ -321,20 +337,20 @@ The 38M model was retrained on 5M and 10M games, the same recipe (μP, batch
 monotonically, with no sign of saturation — and the validation–strong gap all
 but disappears (strong players' games become as predictable as everyone's):
 
-| big (38M) | 1M games | 5M games | 10M games |
-|---|---|---|---|
-| Held-out loss (validation) | 0.936 | 0.845 | **0.824** |
-| Held-out loss (strong ≥2200) | 0.956 | 0.853 | **0.829** |
-| Train loss at the end | 0.936 | 0.849 | 0.830 |
-| Move agreement | 42.2% | 46.5% | **47.6%** |
-| Legal moves (greedy) | 98.4% | 99.4% | **99.5%** |
-| vs greedy mover | 76.0 | 82.0 | **85.0** (71W 1L) |
-| vs Stockfish level 0 | 13.5 | 34.5 | **42.5** (36W 13D) |
-| vs Stockfish level 1 / 2 | 9.0 / 6.0 | 16.0 / 17.5 | **23.0 / 21.5** |
-| Search (depth 2) vs SF level 0 | 6.0 | 9.0 | **15.5** |
-| Compression (bits/game) | 191 | 173 | **169** |
-| Forced positions: predicts the move | 81.2% | 88.9% | **91.1%** |
-| Openings ppl (first 10 plies / middlegame) | 2.18 / 2.57 | 2.16 / 2.35 | **2.16 / 2.30** |
+| big (38M) | 1M games | 5M games | 10M games | 20M games |
+|---|---|---|---|---|
+| Held-out loss (validation) | 0.936 | 0.845 | 0.824 | **0.806** |
+| Held-out loss (strong ≥2200) | 0.956 | 0.853 | 0.829 | **0.806** |
+| Train loss at the end | 0.936 | 0.849 | 0.830 | 0.814 |
+| Move agreement | 42.2% | 46.5% | 47.6% | **48.5%** |
+| Legal moves (greedy) | 98.4% | 99.4% | 99.5% | **99.6%** |
+| vs greedy mover | 76.0 | 82.0 | 85.0 | **87.5** |
+| vs Stockfish level 0 | 13.5 | 34.5 | 42.5 | **48.5** (45W 9D) |
+| vs Stockfish level 1 / 2 | 9.0 / 6.0 | 16.0 / 17.5 | 23.0 / 21.5 | **31.5 / 21.5** |
+| Search (depth 2) vs SF level 0 | 6.0 | 9.0 | 15.5 | **13.0** |
+| Compression (bits/game) | 191 | 173 | 169 | **164** |
+| Forced positions: predicts the move | 81.2% | 88.9% | 91.1% | **92.6%** |
+| Openings ppl (first 10 plies / middlegame) | 2.18 / 2.57 | 2.16 / 2.35 | 2.16 / 2.30 | **2.15 / 2.28** |
 
 ![Data scaling of the 38M model (blue), with the 99M model at 1M and 10M games (red): loss, playing strength, compression.](figures/data-scaling.png)
 
@@ -353,6 +369,16 @@ Readings:
   10M games, and 15% of the dataset has been consumed. The strong-split gap
   fell from 0.019 to 0.004 nats: with five times more data, the games of
   strong players stop being a special case.
+- **The law held its test.** The power law fitted to the three first points,
+  L(D) = 0.778 + 0.158·D^−0.53, predicted 0.810 for 20M games — twice
+  beyond the last fitted point. The run measured **0.8058**: the
+  extrapolation was right to within 0.004 nats, the same margin by which
+  the 99M model beat its own prediction (0.816 predicted, 0.811 measured).
+  Two for two, the fitted laws in this repository extrapolate honestly —
+  the 66.4M-game dataset extrapolates to 0.795 for the 38M model, worth
+  ~3.5h more on the GPU if we ever want it. And the gain is not cosmetic:
+  the 20M model scores 48.5 against Stockfish level 0 (the 10M model:
+  42.5) and 31.5 against level 1 (23.0).
 
 ### 3.3 The 99M model pays its keep once the data is abundant
 
@@ -881,7 +907,126 @@ old squares unchanged): an event reader, not a memory store.
 
 ![Ablating the last-touch heads.](figures/interpret-ablation.png)
 
-## 7. Reproducing
+## 7. Reinforcement learning: four attempts, and the mating move
+
+The interpretability program left a precise gap: the model knows the
+board (95%), the rules (en passant, zero errors), and a *little* about
+who is winning (result probe 0.42; value probe R² 0.60, its linear
+ceiling) — but it was never rewarded for anything. The natural hypothesis:
+fine-tune it by self-play and the value function, faint under imitation,
+should snap into place. We ran four attempts at it on the 38M model
+(big-g10M), each with the same eval battery, fresh probes, value probes
+and mate study as the pretraining runs, so every claim below is a
+before/after measurement on held-out games.
+
+The four runs, all starting from the same checkpoint (val loss 0.824,
+42.5 vs SF-l0, result probe 0.417, value R² 0.598, mate-in-1 find 0.489):
+
+| run | what it was | val loss | vs SF-l0 | mate-in-1 | result probe | value R² |
+|---|---|---|---|---|---|---|
+| pretrained | the starting point | 0.824 | 42.5 | 0.489 | 0.417 | 0.598 |
+| v1 | REINFORCE, outcome ±1, from the initial position | *collapsed* | — | — | — | — |
+| v2 | + entropy bonus 0.01, opening pool | **3.82** | **0.0** | 0.029 | 0.377 | 0.147 |
+| v3 | lr 3e-5, entropy 0.001 (tuned) | 0.882 | 30.5 | 0.446 | 0.413 | 0.585 |
+| v4 | expert iteration (search distillation) | 2.73 | 0.5 | 0.211 | 0.386 | 0.281 |
+
+![The four RL runs: draws and entropy during training, and what each run did to the model.](figures/rl.png)
+
+### 7.1 The collapse (v1) and the flattening (v2)
+
+Plain REINFORCE — every ply of a self-play game weighted by the final
+outcome minus a baseline — collapsed within 100 iterations of 64 games:
+white wins fell 0.30 → 0.03, draws rose to 0.97, and the terminations were
+repetition draws. The mechanism is structural: the model plays both
+sides, so a sharpening policy walks its own lines into a self-consistent
+loop, the all-zero rewards stop the gradient, and there is no third party
+to break the symmetry. (AlphaGo met the same failure and solved it with
+an opponent pool; AlphaZero's inputs literally include the repetition
+count — our model must infer the rule from its own transcript.)
+
+v2 added an opening pool (every game starts from a random real-game
+prefix) and an entropy bonus of 0.01. The collapse is gone — but the
+entropy bonus overpowered the policy gradient (mean entropy rose 1.9 →
+4.4 bits while the REINFORCE loss sat near 0.01), and the flattened model
+is destroyed by any measure: held-out loss 3.82 (perplexity 45), 0.0
+against every Stockfish level, mate-in-1 find 2.9% — *below the random
+mover's 4%*. An entropy bonus is a blunt instrument: at one-hundredth of
+the loss it still razed the pretrained policy.
+
+### 7.2 The survival (v3) — and what it teaches
+
+v3 (lr 3e-5, entropy 0.001, a 20k-opening pool) is the honest tuned
+REINFORCE run, and it *survives*: mate finding 0.446 (pretrained 0.489),
+result probe 0.413 (0.417), value probe R² 0.585 (0.598), the world model
+intact (board probe 0.935). But it installs nothing: the in-run value head
+never rose above R² ≈ 0, and play is slightly weaker (30.5 vs 42.5
+against SF-l0; the held-out loss pays 0.06 nats of forgetting). The
+diagnosis is the reward itself: at temperature sampling, 80% of self-play
+games end at the ply cap as draws, so the value head regresses mostly
+toward zero, and the ~70-ply credit assignment of outcome-only
+REINFORCE is noise at 19k games of data. **At this scale, outcome-only
+RL preserves what imitation built — it does not add to it.**
+
+### 7.3 Expert iteration (v4): the bootstrap problem
+
+The AlphaZero pivot replaces the policy gradient with distillation: a
+shallow *expert* — the policy prunes and orders (top-8 of its
+renormalized move distribution), the leaves scored by material plus a
+jointly-trained value head, exact mates at the horizon, a PUCT-style
+prior — plays the games, and the model is trained supervised on the
+expert's moves. No advantage, no entropy, nothing to collapse.
+
+It failed for a diagnosable reason: the value head starts at zero
+("always draw"), so the expert at iteration 0 is a *material-greedy*
+player — strictly weaker than the pretrained policy it is supposed to
+teach. The search overrode the policy's own choice on 66% of moves, and
+9,600 distilled games of material-chess pulled the model away from human
+play: val loss 2.73, 0.5 vs SF-l0, value R² 0.281. Expert iteration
+compounds only when the expert beats the apprentice; ours did not at
+bootstrap. The fix is known and cheap: the pretrained trunk already
+supports a linear value read at R² 0.598 — fit the head *offline* on
+Stockfish evaluations first, and the expert becomes policy + a real
+value function from iteration 0. That run (v5) is the natural next step.
+
+### 7.4 The mating move: a lens on all of it
+
+Puzzles need no setup in this repository: every decisive game passes
+through mate-in-1 and mate-in-2 positions *inside the held-out games,
+transcripts attached* — the model's only interface. `scripts/mates.py`
+scans them (mate-in-1 detection is exact, by python-chess), hands the
+model the prefix, and asks for the mating move. Find rates, against a
+random legal mover at 4.0%:
+
+| model | mate-in-1 find | mass on the unique mate | mate-in-2 path |
+|---|---|---|---|
+| base (0.8M) | 11.0% | 0.05 | — |
+| big-g10M (38M) | 48.9% | 0.28 | — |
+| w768l14-g10M (99M) | **51.8%** | 0.30 | **55.2%** (random: 6.2%) |
+| RL v2 | 2.9% | 0.02 | — |
+| RL v3 | 44.6% | 0.30 | — |
+| expert iteration (v4) | 21.1% | 0.15 | — |
+
+![The mating move across models.](figures/mates.png)
+
+Two readings. First, **mate-finding scales** — it is a skill the
+pretrained models acquire with size, at roughly the level of their
+general move agreement (the 99M agrees with the human move 48% of the
+time and finds the mate 52%): the mating move is, to the imitator, just
+the most predictable move of the game, nothing more. Second, **it is
+fragile under RL**: flattened v2 loses it entirely (below random), the
+distillation damage takes half of it, and the tuned v3 keeps it — the
+skill tracks the policy's entropy. Whether v5's value-bootstrapped
+expert can push *past* the pretrained 49% — teaching the model that the
+mating move is not just predictable but *good* — is the open question
+this section leaves behind.
+
+```bash
+.venv/bin/python scripts/rl.py checkpoints/big-g10M/step-156250.pt --out results/rl/big-g10M-rl3.json --name big-g10M-rl3 --iterations 300 --batch 64 --lr 3e-5 --entropy 0.001 --openings 20000
+.venv/bin/python scripts/exit.py checkpoints/big-g10M/step-156250.pt --out results/rl/big-g10M-exit.json --name big-g10M-exit --iterations 300 --batch 32
+.venv/bin/python scripts/mates.py checkpoints/w768l14-g10M/step-156250.pt --out results/interpret/w768l14-g10M-mates.json --games 5000 --mate2
+```
+
+## 8. Reproducing
 
 ```bash
 # on goblin (~/mistral-chesspretrain, venv in .venv, Stockfish at ~/bin/stockfish)
@@ -916,12 +1061,17 @@ Results are written to `results/<run>/<step>/<eval>.json` (skipped when they
 exist; `--force` reruns; `--tag` keeps the variants of one checkpoint apart)
 with a `summary.json` per checkpoint.
 
-## 8. Limitations and next steps
+## 9. Limitations and next steps
 
-- **Data is the lever.** The width sweep is done and saturating; the obvious
-  next run retrains the 38M–99M models on 10M+ games (more parquet files) to
-  see where the ceiling actually is. At 66M games available, this is hours,
-  not days, on the 4080.
+- **v5: bootstrap the expert's value head offline.** The one RL failure
+  with a known, cheap fix (§7.3): fit the value head by regression on
+  Stockfish evaluations of dataset positions before running expert
+  iteration, so the search is guided by a real value function from
+  iteration 0 instead of material greed. The 66.4M-game dataset run
+  (0.795 predicted, §3.2) is the other obvious GPU purchase.
+- **Data is the lever.** The width sweep is done and saturating; the
+  20M run confirms the law, and 66M games are hours, not days, on the
+  4080.
 - **The search leaf is the bottleneck.** §5 shows the model prunes and orders
   a search well enough to crush a materialist, but the material-only leaves
   lose to Stockfish what the raw policy wins. The next steps there are a leaf

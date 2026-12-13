@@ -658,7 +658,45 @@ one head. Representation is distributed; computation is concentrated.
 
 ---
 
-## What the fifteen studies establish, together
+## Study 16 — The mating move: does the model know when it can end the game?
+
+**Question.** Every decisive game passes through mate-in-1 and mate-in-2
+positions — inside the held-out games, transcripts attached, which is the
+model's only interface. Does the model find the mating move?
+
+**Method.** `scripts/mates.py` scans the validation games for positions
+where the side to move has a mating move (exact detection, by
+python-chess: a legal move after which the opponent is checkmated), hands
+the model the transcript prefix, and asks for its legal-restricted greedy
+move (the duel protocol) and its raw two-step greedy move. A random legal
+mover is the control. With Stockfish, mate-in-2 positions (engine-identified,
+final plies of mated games) judge whether the model's move stays on the
+mating path: the opponent, to move, mated in 1 against best defense.
+
+**Evidence.** Find rates for mate-in-1, against the random mover's 4.0%:
+
+| model | find rate | mass on the unique mate |
+|---|---|---|
+| base (0.8M) | 11.0% | 0.05 |
+| big-g10M (38M) | 48.9% | 0.28 |
+| w768l14-g10M (99M) | 51.8% | 0.30 |
+
+The 99M model stays on a mate-in-2 path in **55.2%** of positions
+(random: 6.2%). Under RL the skill tracks the policy's entropy: the
+flattened v2 finds 2.9% — *below random* — and the tuned v3 preserves
+0.446 (REPORT.md §7).
+
+**Interpretation.** Mate-finding is a *scale* skill, and it sits at the
+level of the models' general move agreement (48% at 99M): to the imitator,
+the mating move is the most predictable move of the game — highly
+learnable, never rewarded. The full study, with the mate-in-2 protocol
+and the RL damage, is REPORT.md §7.4.
+
+![The mating move across models.](figures/mates.png)
+
+---
+
+## What the sixteen studies establish, together
 
 1. **A world model, assembled.** A transformer trained only on next-move
    prediction linearly represents the board (95%), the attack map (81%),
@@ -678,10 +716,17 @@ one head. Representation is distributed; computation is concentrated.
 4. **It knows a little about who is winning** — positionally beyond
    material (value R² 0.62), sharpening through the game (0.35 → 0.49) —
    but only a little, and the MLP probe proves that is the model's limit,
-   not the probe's. This is the gap RL is expected to close.
+   not the probe's. This is the gap RL was expected to close; outcome-only
+   RL did not close it (REPORT.md §7), and the value-bootstrapped expert
+   is the next attempt.
 5. **Its errors are honest.** Misreadings cluster on hot, complex squares
    (not distant ones), and illegal moves are *not* caused by misread
    boards — the model errs in move geometry, not in world state.
+6. **It knows when it can end the game, about as well as it knows
+   anything** — the mating move is found at the model's general move
+   agreement rate (52% at 99M, vs 4% for a random mover), and the skill
+   is fragile under RL: it scales with the model and tracks the policy's
+   entropy (Study 16).
 
 **Open questions.** The attention claim is now causal (Study 15: the head
 is necessary for the computation, the information is redundant). The
