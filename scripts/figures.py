@@ -1160,6 +1160,40 @@ def chart_mates():
     save(figure, "mates.png")
 
 
+def chart_rl_value():
+    """The value representation across the RL runs: the residual-stream value
+    probe R2 at each layer-output site, before and after."""
+    figure, (sweep_axes, mate_axes) = plt.subplots(1, 2, figsize=(11, 3.6))
+
+    runs = [("big-g10M-value", "pretrained", "#4477aa"), ("big-g10M-rl-value", "v2 flattened", "#ee7733"),
+            ("big-g10M-rl3-value", "v3 tuned", "#009988"), ("big-g10M-exit-value", "v4 expert it.", "#33bbee")]
+    for name, label, color in runs:
+        d = json.load(open(RESULTS / "interpret" / f"{name}.json"))
+        sweep = d["residual site sweep"]
+        sites = sorted(int(key) for key in sweep)
+        sweep_axes.plot(sites, [sweep[str(site)] for site in sites],
+                        "o-", color=color, label=f"{label} (best site {d['best site']})")
+    sweep_axes.set_xlabel("layer-output site")
+    sweep_axes.set_ylabel("value probe R² (linear)")
+    sweep_axes.set_title("the value representation, site by site", fontsize=10)
+    sweep_axes.legend(loc="upper center", bbox_to_anchor=(0.5, -0.18), fontsize=8)
+    sweep_axes.grid(True, alpha=0.3)
+
+    # the mating move by phase of the game, for the 99M model
+    d = json.load(open(RESULTS / "interpret" / "w768l14-g10M-mates.json"))
+    names = list(d["by ply"])
+    values = [d["by ply"][n]["find rate"] for n in names]
+    mate_axes.bar(range(len(names)), values, color="#4477aa")
+    mate_axes.set_xticks(range(len(names)), names, fontsize=8)
+    mate_axes.set_ylabel("mate-in-1 find rate")
+    mate_axes.set_title("the 99M model: mates by phase of the game", fontsize=10)
+    mate_axes.grid(True, alpha=0.3, axis="y")
+
+    figure.suptitle("What RL touched: the value readout, and the mating move", y=1.02)
+    figure.tight_layout()
+    save(figure, "rl-value.png")
+
+
 if __name__ == "__main__":
     chart_scaling()
     chart_compression()
@@ -1189,6 +1223,7 @@ if __name__ == "__main__":
     chart_ablation()
     chart_rl()
     chart_mates()
+    chart_rl_value()
     chart_calibration()
     chart_openings()
 

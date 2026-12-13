@@ -11,7 +11,7 @@ skill-level ladder, sampled play, a model-guided search, scaling laws
 interpretability program (complete reports in
 [INTERPRETABILITY.md](INTERPRETABILITY.md)), and four attempts at
 reinforcement learning — three of them cautionary tales, all of them
-instructive. This report describes the setup, the runs, and what they
+instructive (the complete report in [RL.md](RL.md)). This report describes the setup, the runs, and what they
 show. All numbers come from the JSON results under `results/`, produced on
 goblin.
 
@@ -908,6 +908,10 @@ old squares unchanged): an event reader, not a memory store.
 ![Ablating the last-touch heads.](figures/interpret-ablation.png)
 
 ## 7. Reinforcement learning: four attempts, and the mating move
+
+*(The complete standalone report of the RL program — every run's
+dynamics, the mechanism of each failure, and the mating-move study — is
+in [RL.md](RL.md). This section is the summary.)*
 
 The interpretability program left a precise gap: the model knows the
 board (95%), the rules (en passant, zero errors), and a *little* about
