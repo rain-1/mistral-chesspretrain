@@ -7,7 +7,7 @@ pretrained on Lichess games in UCI notation, scaled in both width (0.2M →
 99M) and data (262k → 20M games), and studied from every angle this
 repository could manage: a held-out evaluation suite with a Stockfish
 skill-level ladder, sampled play, a model-guided search, scaling laws
-(and their test), learning-rate sweeps under muP, a fifteen-study
+(and their test), learning-rate sweeps under muP, a sixteen-study
 interpretability program (complete reports in
 [INTERPRETABILITY.md](INTERPRETABILITY.md)), and four attempts at
 reinforcement learning — three of them cautionary tales, all of them

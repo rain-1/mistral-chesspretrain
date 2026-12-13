@@ -734,5 +734,8 @@ en-passant *availability* bit still needs a targeted sample (its 0.12%
 base rate made the probe underpowered). The material's migration from
 linear to nonlinear storage (Studies 2, 7, 11) still invites a
 dictionary-learning look at what the abstract code became. And whether
-RL installs the value function that imitation left faint — the next
-study, on the fine-tuned model.
+RL installs the value function that imitation left faint — asked, and
+answered in the negative at this scale by four instrumented runs
+([RL.md](RL.md), the complete report): the value information (Study 13)
+was already at its representational ceiling, and outcome-only self-play
+could neither add to it nor be trusted near it.

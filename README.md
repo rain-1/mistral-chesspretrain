@@ -11,14 +11,20 @@ Seven models from 0.2M to 99M parameters, pretrained on 262k to 10M games
 (`chesspretrain.train`), then evaluated from every angle: a held-out suite
 with a Stockfish ladder, sampled play, a model-guided alpha-beta search,
 scaling laws in width and data, a muP learning-rate sweep, and a
-thirteen-study interpretability program — linear probes read the board, the
+sixteen-study interpretability program — linear probes read the board, the
 attack map, check and the castling rights out of the residual stream, and
-steering writes pieces into the model's mind.
+steering writes pieces into the model's mind — plus a four-run
+reinforcement-learning program: three failure modes mapped and measured
+(repetition collapse, entropy flattening, an expert-iteration bootstrap
+failure) and a tuned run that survives but installs nothing.
 
 **Read the results:** [REPORT.md](REPORT.md) — the training runs, the
-evaluation array, scaling, sampling, search, interpretability (summary) —
-and [INTERPRETABILITY.md](INTERPRETABILITY.md) — the complete study reports
-with every number, control and chart. The charts live in `figures/`.
+evaluation array, scaling (and its law's 20M test), sampling, search,
+interpretability and RL (summaries) —
+[INTERPRETABILITY.md](INTERPRETABILITY.md) — the sixteen complete study
+reports with every number, control and chart — and
+[RL.md](RL.md) — the complete report of the RL program and the
+mating-move study. The charts live in `figures/`.
 
 The suite loads checkpoints in the smolchess format (`{"model": state_dict,
 "step": ...}` — a bare state_dict works too; the width and the number of layers
